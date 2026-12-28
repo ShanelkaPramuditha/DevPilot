@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DevPilot.Services;
@@ -63,5 +64,31 @@ public class AppPreferencesTests
         Assert.Null(prefs.StartupWindow);
         Assert.Equal(StartupWindowMode.NotificationArea, prefs.EffectiveStartupWindow);
         Assert.DoesNotContain("EffectiveStartupWindow", JsonSerializer.Serialize(prefs, options), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SaveTo_KeepsTheOldFileWhenWritingFails()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "devpilot-tests-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(folder, "settings.json");
+        try
+        {
+            new AppPreferences { WindowWidth = 1000 }.SaveTo(path);
+            string saved = File.ReadAllText(path);
+
+            // A folder in the way of the temporary file makes the next write fail.
+            Directory.CreateDirectory(path + ".tmp");
+            new AppPreferences { WindowWidth = 2000 }.SaveTo(path);
+            Assert.Equal(saved, File.ReadAllText(path));
+
+            Directory.Delete(path + ".tmp");
+            new AppPreferences { WindowWidth = 2000 }.SaveTo(path);
+            Assert.Contains("2000", File.ReadAllText(path), StringComparison.Ordinal);
+            Assert.Equal([path], Directory.GetFiles(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 }

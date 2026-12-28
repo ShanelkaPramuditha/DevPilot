@@ -130,12 +130,17 @@ public sealed class AppPreferences
     }
 
     /// <summary>Writes the preferences to disk. Failures are ignored.</summary>
-    public void Save()
+    public void Save() => SaveTo(FilePath);
+
+    /// <summary>Writes a temporary file first, so an interrupted save does not damage the settings.</summary>
+    internal void SaveTo(string path)
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOptions));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            string temp = path + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, JsonOptions));
+            File.Move(temp, path, overwrite: true);
         }
         catch
         {
