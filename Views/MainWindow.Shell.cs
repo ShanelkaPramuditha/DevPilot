@@ -38,6 +38,7 @@ public partial class MainWindow
     {
         MessageBox.Show(this,
             "Ctrl+K\tCommand palette: find any page, action, distribution or SSH host\n" +
+            "Ctrl+Shift+P\tCommand palette (same as Ctrl+K)\n" +
             "Ctrl+,\tSettings\n" +
             "F5\tRefresh\n" +
             "Ctrl+1, 2, 3\tSwitch between Installed, Available and Usage\n" +
