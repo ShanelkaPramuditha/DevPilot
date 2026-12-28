@@ -9,7 +9,7 @@ namespace DevPilot.Services.Tools;
 /// <summary>
 /// Installs and updates tools on Windows with winget (the Windows Package Manager).
 /// </summary>
-public static class WingetService
+public static partial class WingetService
 {
     private static readonly string[] CommonArguments = ["--accept-source-agreements", "--disable-interactivity"];
 
@@ -132,16 +132,28 @@ public static class WingetService
     /// <summary>
     /// Package id → available version, from the table "winget upgrade" prints. Columns are
     /// found from the header ("Name  Id  Version  Available  Source"); ids winget shortened
-    /// keep their "…".
+    /// keep their "…". winget translates the header; without the English one, rows are read by
+    /// their shape instead.
     /// </summary>
     public static Dictionary<string, string> ParseUpgradeTable(IEnumerable<string> lines)
     {
         var upgrades = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         int idColumn = -1, versionColumn = -1, availableColumn = -1, sourceColumn = -1;
-        bool inTable = false;
+        bool inTable = false, inTranslatedTable = false;
 
         foreach (string line in lines)
         {
+            if (inTranslatedTable)
+            {
+                var row = TranslatedRow().Match(line);
+                if (row.Success)
+                {
+                    upgrades[row.Groups["id"].Value] = row.Groups["available"].Value;
+                }
+
+                continue;
+            }
+
             if (!inTable)
             {
                 var header = Regex.Match(line, @"^(?<name>\S.*?)\s+(?<id>Id)\s+(?<version>Version)\s+(?<available>Available)(\s+(?<source>Source))?\s*$");
@@ -152,9 +164,10 @@ public static class WingetService
                     availableColumn = header.Groups["available"].Index;
                     sourceColumn = header.Groups["source"].Success ? header.Groups["source"].Index : -1;
                 }
-                else if (idColumn >= 0 && line.StartsWith("---", StringComparison.Ordinal))
+                else if (line.StartsWith("---", StringComparison.Ordinal))
                 {
-                    inTable = true;
+                    inTable = idColumn >= 0;
+                    inTranslatedTable = !inTable;
                 }
 
                 continue;
@@ -188,6 +201,13 @@ public static class WingetService
     /// <summary>winget arguments that remove a package without prompts.</summary>
     public static IEnumerable<string> UninstallArguments(string packageId) =>
         ["uninstall", "--id", packageId, "--exact", "--silent", .. CommonArguments];
+
+    /// <summary>
+    /// "Name  Publisher.Package  1.0  1.1  winget": the last columns never contain spaces, except
+    /// for a "&lt; " or "&gt; " before a version. The id has a dot and the version a digit, unlike other text.
+    /// </summary>
+    [GeneratedRegex(@"\s(?<id>[^\s.]+\.\S+)\s+([<>]\s+)?\S+\s+(?<available>\S*\d\S*)(\s+[a-z]\S*)?\s*$")]
+    private static partial Regex TranslatedRow();
 
     private static string Column(string line, int start, int end)
     {
