@@ -113,7 +113,7 @@ re-create a published tag; people and tools treat a version as fixed.
 
 **The release needs rebuilding without code changes** (for example a runner problem): run the
 **Release** workflow manually from the Actions tab and enter the existing tag. It replaces the
-files and notes of that release.
+files and notes of that release; the highest version stays marked "Latest".
 
 ## Useful commands
 

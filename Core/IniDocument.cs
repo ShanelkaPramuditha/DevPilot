@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace DevPilot.Core;
 
 /// <summary>
@@ -5,7 +7,7 @@ namespace DevPilot.Core;
 /// keeps everything else in the file (comments, ordering, unknown keys).
 /// Section and key names are matched case-insensitively, as WSL does.
 /// </summary>
-public sealed class IniDocument
+public sealed partial class IniDocument
 {
     private readonly List<string> _lines;
 
@@ -28,14 +30,17 @@ public sealed class IniDocument
         return new IniDocument(lines);
     }
 
-    /// <summary>The value without surrounding quotes, or null when the key is not set.</summary>
+    /// <summary>The value without surrounding quotes or a comment after it, or null when the key is not set.</summary>
     public string? Get(string section, string key)
     {
         int index = FindKey(section, key);
         return index < 0 ? null : SplitKeyValue(_lines[index])?.Value;
     }
 
-    /// <summary>Sets a value, or removes the key when the value is null or empty.</summary>
+    /// <summary>
+    /// Sets a value, or removes the key when the value is null or empty. A line that already has
+    /// the value is not touched; a changed line keeps its quotes and the comment after the value.
+    /// </summary>
     public void Set(string section, string key, string? value)
     {
         int index = FindKey(section, key);
@@ -54,7 +59,25 @@ public sealed class IniDocument
         string line = $"{key}={value.Trim()}";
         if (index >= 0)
         {
-            _lines[index] = line;
+            var old = SplitKeyValue(_lines[index])!.Value;
+            var changed = SplitKeyValue(line)!.Value;
+            if (old.Value == value.Trim())
+            {
+                return;
+            }
+
+            if (changed.Quoted || changed.Comment.Length > 0 || value.Contains('"', StringComparison.Ordinal))
+            {
+                // The new value brings its own quotes or comment.
+                _lines[index] = line;
+            }
+            else
+            {
+                string quote = old.Quoted ? "\"" : "";
+                string comment = old.Comment.Length > 0 ? $" {old.Comment}" : "";
+                _lines[index] = $"{key}={quote}{changed.Value}{quote}{comment}";
+            }
+
             return;
         }
 
@@ -166,7 +189,7 @@ public sealed class IniDocument
         return false;
     }
 
-    private static (string Key, string Value)? SplitKeyValue(string line)
+    private static (string Key, string Value, bool Quoted, string Comment)? SplitKeyValue(string line)
     {
         string trimmed = line.Trim();
         if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.StartsWith(';'))
@@ -182,12 +205,24 @@ public sealed class IniDocument
 
         string value = trimmed[(equals + 1)..].Trim();
 
+        // A comment starts at a "#" after a space, outside quotes.
+        string comment = "";
+        if (TrailingComment().Match(value) is { Success: true } match)
+        {
+            comment = match.Groups["comment"].Value;
+            value = match.Groups["value"].Value.Trim();
+        }
+
         // Strip matching quotes, which WSL also accepts.
-        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
+        bool quoted = value.Length >= 2 && value[0] == '"' && value[^1] == '"';
+        if (quoted)
         {
             value = value[1..^1];
         }
 
-        return (trimmed[..equals].Trim(), value);
+        return (trimmed[..equals].Trim(), value, quoted, comment);
     }
+
+    [GeneratedRegex(@"^(?<value>""[^""]*""\s+|(?!"")(?:.*?\s)?)(?<comment>#.*)$")]
+    private static partial Regex TrailingComment();
 }

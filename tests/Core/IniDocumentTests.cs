@@ -70,4 +70,64 @@ public class IniDocumentTests
 
         Assert.Equal("C:\\\\temp\\\\swap.vhdx", doc.Get("wsl2", "swapFile"));
     }
+
+    [Theory]
+    [InlineData("memory=8GB # laptop", "8GB")]
+    [InlineData("memory=8GB\t# laptop", "8GB")]
+    [InlineData("memory=\"8GB\" # laptop", "8GB")]
+    [InlineData("memory= # nothing set", "")]
+    [InlineData("memory=a#b", "a#b")]
+    [InlineData("memory=\"a # b\"", "a # b")]
+    public void Get_LeavesOutACommentAfterTheValue(string line, string expected) =>
+        Assert.Equal(expected, IniDocument.Parse($"[wsl2]\n{line}\n").Get("wsl2", "memory"));
+
+    [Theory]
+    [InlineData("memory = \"8GB\"  # laptop")]
+    [InlineData("memory=8GB # laptop")]
+    public void Set_SameValue_LeavesTheLineAlone(string line)
+    {
+        var doc = IniDocument.Parse($"[wsl2]\n{line}\n");
+
+        doc.Set("wsl2", "memory", "8GB");
+
+        Assert.Equal($"[wsl2]\n{line}\n", doc.ToString());
+    }
+
+    [Theory]
+    [InlineData("memory=8GB # laptop", "memory=4GB # laptop")]
+    [InlineData("memory=\"8GB\" # laptop", "memory=\"4GB\" # laptop")]
+    public void Set_NewValue_KeepsTheCommentAndQuotes(string line, string expected)
+    {
+        var doc = IniDocument.Parse($"[wsl2]\n{line}\n");
+
+        doc.Set("wsl2", "memory", "4GB");
+
+        Assert.Equal($"[wsl2]\n{expected}\n", doc.ToString());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("[boot]\ncommand=old # jobs\n")]
+    [InlineData("[boot]\ncommand=\"old\"\n")]
+    public void Set_ValueWithItsOwnComment_IsStableWhenRepeated(string text)
+    {
+        var doc = IniDocument.Parse(text);
+
+        doc.Set("boot", "command", "service cron start # jobs");
+        doc.Set("boot", "command", "service cron start # jobs");
+
+        Assert.Equal("[boot]\ncommand=service cron start # jobs\n", doc.ToString());
+    }
+
+    [Theory]
+    [InlineData("sh -c \"service cron start\"")]
+    [InlineData("\"service cron start\"")]
+    public void Set_ValueWithQuotes_IsNotQuotedAgain(string value)
+    {
+        var doc = IniDocument.Parse("[boot]\ncommand=\"old\"\n");
+
+        doc.Set("boot", "command", value);
+
+        Assert.Equal($"[boot]\ncommand={value}\n", doc.ToString());
+    }
 }

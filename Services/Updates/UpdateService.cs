@@ -135,6 +135,62 @@ public static partial class UpdateService
         return null;
     }
 
+    /// <summary>How long a download may go without receiving anything before it is given up.</summary>
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(60);
+
+    private const string StalledMessage = "GitHub stopped responding. Check your internet connection and try again.";
+
+    private static string DownloadFolder => Path.Combine(Path.GetTempPath(), "DevPilot-update");
+
+    /// <summary>Deletes setups of earlier updates. One that is still running stays until the next time.</summary>
+    public static void DeleteOldInstallers()
+    {
+        try
+        {
+            foreach (string file in Directory.Exists(DownloadFolder) ? Directory.GetFiles(DownloadFolder, "*-setup.exe") : [])
+            {
+                File.Delete(file);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Only frees disk space; not worth telling the user.
+        }
+    }
+
+    /// <summary>
+    /// Copies a download, reporting the bytes received so far. Throws a <see cref="TimeoutException"/>
+    /// when nothing arrives for <paramref name="stallTimeout"/>, so it differs from the user cancelling.
+    /// </summary>
+    internal static async Task CopyAsync(Stream source, Stream target, TimeSpan stallTimeout, Action<long> onReceived, CancellationToken cancellationToken)
+    {
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var buffer = new byte[81920];
+        long received = 0;
+        while (true)
+        {
+            int read;
+            stall.CancelAfter(stallTimeout);
+            try
+            {
+                read = await source.ReadAsync(buffer, stall.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException(StalledMessage);
+            }
+
+            if (read == 0)
+            {
+                return;
+            }
+
+            await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            received += read;
+            onReceived(received);
+        }
+    }
+
     /// <summary>
     /// Downloads the setup and checks it against SHA256SUMS.txt from the same release.
     /// Returns the path of the verified file; throws if it cannot be verified.
@@ -146,30 +202,23 @@ public static partial class UpdateService
         var sumsAsset = release.Assets.FirstOrDefault(a => a.Name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException("This release has no SHA256SUMS.txt, so the download cannot be verified.");
 
-        string sums = await Http.Value.GetStringAsync(sumsAsset.DownloadUrl, cancellationToken);
+        string sums = await RequestAsync(token => Http.Value.GetStringAsync(sumsAsset.DownloadUrl, token), cancellationToken);
         string expected = FindHash(sums, installer.Name)
             ?? throw new InvalidOperationException($"SHA256SUMS.txt has no entry for {installer.Name}.");
 
-        string folder = Path.Combine(Path.GetTempPath(), "DevPilot-update");
-        Directory.CreateDirectory(folder);
-        string path = Path.Combine(folder, installer.Name);
+        DeleteOldInstallers();
+        Directory.CreateDirectory(DownloadFolder);
+        string path = Path.Combine(DownloadFolder, installer.Name);
 
-        using (var response = await Http.Value.GetAsync(installer.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+        using (var response = await RequestAsync(
+            token => Http.Value.GetAsync(installer.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, token), cancellationToken))
         {
             response.EnsureSuccessStatusCode();
             long total = response.Content.Headers.ContentLength ?? installer.Size;
 
             await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
             await using var target = File.Create(path);
-            var buffer = new byte[81920];
-            long received = 0;
-            int read;
-            while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
-            {
-                await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-                received += read;
-                progress.Report((received, total));
-            }
+            await CopyAsync(source, target, StallTimeout, received => progress.Report((received, total)), cancellationToken);
         }
 
         string actual;
@@ -185,6 +234,21 @@ public static partial class UpdateService
         }
 
         return path;
+    }
+
+    /// <summary>Waits for an answer for at most <see cref="StallTimeout"/>.</summary>
+    private static async Task<T> RequestAsync<T>(Func<CancellationToken, Task<T>> request, CancellationToken cancellationToken)
+    {
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        stall.CancelAfter(StallTimeout);
+        try
+        {
+            return await request(stall.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException(StalledMessage);
+        }
     }
 
     /// <summary>

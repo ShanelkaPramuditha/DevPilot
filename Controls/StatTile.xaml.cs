@@ -46,7 +46,7 @@ public partial class StatTile : UserControl
             // theme resources so they follow light/dark mode.
             (string fill, string? status, string statusBrush) = _meterPercent switch
             {
-                >= 90 => ("Brush.Critical", "▲ Critical", "Brush.Critical"),
+                >= 90 => ("Brush.Critical", "▲ Critical", "Brush.Error"),
                 >= 75 => ("Brush.Warning", "▲ High", "Brush.WarningText"),
                 _ => ("Brush.Accent", null, "Brush.TextSecondary")
             };

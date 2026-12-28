@@ -28,10 +28,20 @@ public partial class MainWindow
 
     private void InitializeUpdates()
     {
-        _updateTimer.Tick += async (_, _) => await CheckForUpdatesInBackgroundAsync();
+        _updateTimer.Tick += async (_, _) =>
+        {
+            if (_wslInstalled)
+            {
+                await CheckForWslUpdateAsync();
+            }
+
+            await CheckForUpdatesInBackgroundAsync();
+        };
         _updateTimer.Start();
+        _ = Task.Run(UpdateService.DeleteOldInstallers);
     }
 
+    /// <summary>The newest update shown since DevPilot started; kept when its banner is dismissed.</summary>
     private ReleaseInfo? _availableUpdate;
 
     private static bool IncludePreReleases => App.Preferences.IncludePreReleases;
@@ -43,14 +53,14 @@ public partial class MainWindow
     private async Task CheckForUpdatesInBackgroundAsync()
     {
         var preferences = App.Preferences;
-        if (!UpdateService.IsConfigured || !preferences.CheckForUpdatesAutomatically || _availableUpdate is not null)
+        if (!UpdateService.IsConfigured || !preferences.CheckForUpdatesAutomatically)
         {
             return;
         }
 
-        // Not due yet, unless the last check found an update: look it up again to show it.
+        // Not due yet, unless a check before this start found an update: look it up again to show it.
         bool due = preferences.LastUpdateCheck is not { } last || DateTimeOffset.Now - last >= AutomaticCheckInterval;
-        bool knownUpdate = SemanticVersion.TryParse(preferences.AvailableVersion) is { } known
+        bool knownUpdate = _availableUpdate is null && SemanticVersion.TryParse(preferences.AvailableVersion) is { } known
             && known > UpdateService.CurrentVersion && preferences.AvailableVersion != preferences.SkippedVersion;
         if (!due && !knownUpdate)
         {
@@ -64,7 +74,9 @@ public partial class MainWindow
             preferences.AvailableVersion = update?.Version.ToString();
             preferences.Save();
 
-            if (update is not null && update.Version.ToString() != preferences.SkippedVersion)
+            // An update shown before is not shown again: the user may have dismissed its banner.
+            if (update is not null && update.Version != _availableUpdate?.Version
+                && update.Version.ToString() != preferences.SkippedVersion)
             {
                 ShowUpdateBanner(update);
                 if (_notifiedVersion != update.Version.ToString())

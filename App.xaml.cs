@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Windows;
+using System.Windows.Threading;
 using DevPilot.Services;
 using DevPilot.Services.Platform;
 using DevPilot.Theming;
@@ -66,16 +67,37 @@ public partial class App : Application
             // Stay in the notification area until opened, but still keep distributions
             // running and look for updates (a notification appears if there is one).
             window.StartInNotificationArea();
+            DispatcherUnhandledException += ShowUnexpectedError;
             _ = Views.MainWindow.StartKeptRunningDistrosAsync();
             _ = window.CheckForUpdatesWhileHiddenAsync();
             return;
         }
 
         window.Show();
+        // Only now: when the window cannot open, DevPilot has to close instead of staying hidden.
+        DispatcherUnhandledException += ShowUnexpectedError;
         if (mode == StartupWindowMode.Taskbar)
         {
             window.WindowState = WindowState.Minimized;
         }
+    }
+
+    /// <summary>Set while the message is open, so a repeating error (a timer) does not open more of them.</summary>
+    private bool _showingError;
+
+    /// <summary>Reports an error nothing else handled and keeps DevPilot running.</summary>
+    private void ShowUnexpectedError(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        e.Handled = true;
+        if (_showingError)
+        {
+            return;
+        }
+
+        _showingError = true;
+        MessageBox.Show($"Something went wrong, and the last action may not have finished.\n\n{e.Exception.Message}",
+            "DevPilot", MessageBoxButton.OK, MessageBoxImage.Error);
+        _showingError = false;
     }
 
     protected override void OnExit(ExitEventArgs e)

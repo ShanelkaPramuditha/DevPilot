@@ -15,13 +15,16 @@ public static class ThemeManager
     {
         ["Brush.TextPrimary"] = ("#0B0B0B", "#F0EFEC"),
         ["Brush.TextSecondary"] = ("#52514E", "#C3C2B7"),
-        ["Brush.TextMuted"] = ("#6E6D69", "#A09F99"),
+        ["Brush.TextMuted"] = ("#62615D", "#A09F99"),
         ["Brush.Card"] = ("#FCFCFB", "#2B2B2A"),
         ["Brush.Sidebar"] = ("#EBEBEA", "#1A1A1A"),
         ["Brush.NavHover"] = ("#E0E0DF", "#262626"),
         ["Brush.NavSelected"] = ("#DADAD9", "#2E2E2E"),
         ["Brush.CardStroke"] = ("#E3E2DE", "#3A3A38"),
         ["Brush.Accent"] = ("#2A78D6", "#3987E5"),
+        // Text and icons in the accent colour, and the background of white button text (contrast of at least 4.5:1).
+        ["Brush.AccentText"] = ("#1F62B3", "#6CA9F2"),
+        ["Brush.AccentButton"] = ("#2570CB", "#2F74CC"),
         ["Brush.AccentTrack"] = ("#DCE8F8", "#203752"),
         ["Brush.Warning"] = ("#FAB219", "#FAB219"),
         ["Brush.WarningText"] = ("#8A5A00", "#FAB219"),
@@ -38,7 +41,7 @@ public static class ThemeManager
         ["Brush.Badge.Running"] = ("#D2F0DC", "#174A2A"),
         ["Brush.Badge.RunningText"] = ("#0B5A25", "#A6E8B9"),
         ["Brush.Badge.Disabled"] = ("#F1F1F1", "#2C2C2B"),
-        ["Brush.Badge.DisabledText"] = ("#777777", "#A09F99"),
+        ["Brush.Badge.DisabledText"] = ("#666666", "#A09F99"),
     };
 
     private static bool _listening;

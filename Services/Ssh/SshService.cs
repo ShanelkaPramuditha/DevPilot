@@ -114,11 +114,17 @@ public static class SshService
             return (false, "No answer within 30 seconds.");
         }
 
-        string message = (await errors).Trim();
-        return process.ExitCode == 0
-            ? (true, "Connected and logged in.")
-            : (false, string.IsNullOrEmpty(message) ? $"ssh exited with code {process.ExitCode}." : message);
+        return ReadTestResult(process.ExitCode, (await errors).Trim());
     }
+
+    /// <summary>
+    /// ssh exits with 255 when it cannot connect or log in. Any other code comes from the command on
+    /// the server, so the login worked: GitHub, for example, logs in but refuses to run commands.
+    /// </summary>
+    internal static (bool Success, string Message) ReadTestResult(int exitCode, string error) =>
+        exitCode != 255
+            ? (true, "Connected and logged in.")
+            : (false, error.Length == 0 ? $"ssh exited with code {exitCode}." : error);
 
     /// <summary>The command line to connect, for copying into a terminal.</summary>
     public static string CommandFor(string alias, string configPath) =>

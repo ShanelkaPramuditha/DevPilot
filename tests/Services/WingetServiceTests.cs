@@ -48,6 +48,28 @@ public class WingetServiceTests
         Assert.Equal(3, upgrades.Count);
     }
 
+    [Theory]
+    [InlineData("Name                ID                    Version    Verfügbar  Quelle", "2 Aktualisierungen verfügbar.")]
+    [InlineData("名前                ID                    バージョン 利用可能   ソース", "2 アップグレードを利用できます。")]
+    public void ParseUpgradeTable_ReadsTranslatedTables(string header, string footer)
+    {
+        string[] lines =
+        [
+            header,
+            "----------------------------------------------------------------------",
+            "Git                 Git.Git               2.54.0     2.55.0.5   winget",
+            "Python 3.12 (x64)   Python.Python.3.12    < 3.12.3   3.12.10    winget",
+            footer,
+            "1 Paket(e) haben Versionsnummern, die nicht ermittelt werden können. Verwenden Sie --include-unknown.",
+        ];
+
+        var upgrades = WingetService.ParseUpgradeTable(lines);
+
+        Assert.Equal("2.55.0.5", upgrades["Git.Git"]);
+        Assert.Equal("3.12.10", upgrades["Python.Python.3.12"]);
+        Assert.Equal(2, upgrades.Count);
+    }
+
     [Fact]
     public void ParseUpgradeTable_WithNothingToUpgrade()
     {

@@ -27,6 +27,9 @@ public partial class SettingsWindow : Window
     private string _distroSaved = "";
     private string _globalSaved = "";
     private bool _distroLoaded;
+
+    /// <summary>False when .wslconfig exists but cannot be read; it is then never saved, so nothing in it is lost.</summary>
+    private bool _globalLoaded;
     private bool? _rawIsGlobal;
     private TabItem? _currentTab;
     private bool _busy;
@@ -64,9 +67,18 @@ public partial class SettingsWindow : Window
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        _globalDoc = IniDocument.Parse(SafeReadGlobal());
+        try
+        {
+            _globalDoc = IniDocument.Parse(WslSettings.ReadGlobalConfig());
+            _globalLoaded = true;
+            BuildForm(GlobalForm, WslSettings.GlobalSettings, isGlobal: true, users: null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowFormError(GlobalForm, $"{WslSettings.GlobalConfigPath} could not be read, so it cannot be changed here: {ex.Message}");
+        }
+
         _globalSaved = _globalDoc.ToString();
-        BuildForm(GlobalForm, WslSettings.GlobalSettings, isGlobal: true, users: null);
         LoadForms();
 
         FileSelector.Items.Clear();
@@ -100,13 +112,7 @@ public partial class SettingsWindow : Window
 
             if (!_distroLoaded)
             {
-                var error = new TextBlock
-                {
-                    Text = $"The settings of {distro.Name} could not be read.",
-                    TextWrapping = TextWrapping.Wrap
-                };
-                error.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Error");
-                DistroForm.Children.Add(error);
+                ShowFormError(DistroForm, $"The settings of {distro.Name} could not be read.");
             }
         }
 
@@ -114,6 +120,14 @@ public partial class SettingsWindow : Window
     }
 
     #region Form
+
+    /// <summary>Shows an error in place of the settings.</summary>
+    private static void ShowFormError(StackPanel panel, string message)
+    {
+        var error = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap };
+        error.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Error");
+        panel.Children.Add(error);
+    }
 
     /// <summary>
     /// Creates one row per setting: its name and description on the left,
@@ -266,31 +280,40 @@ public partial class SettingsWindow : Window
 
             var definition = editor.Definition;
             string? value = editor.Get();
+            var doc = editor.IsGlobal ? _globalDoc : _distroDoc;
+
+            // An invalid value that was already in the file is kept and is not the user's mistake.
+            string? saved = doc.Get(definition.Section, definition.Key);
+            bool changed = value != saved;
 
             if (!string.IsNullOrWhiteSpace(value))
             {
                 switch (definition.Kind)
                 {
-                    case SettingKind.Size when value.Trim() == "0":
-                        value = "0";
-                        break;
                     case SettingKind.Size:
-                        string? size = WslSettings.NormalizeSize(value);
+                        string? size = WslSettings.ResolveSize(value, saved);
                         if (size is null)
                         {
-                            problems.Add($"{definition.Label}: enter a size such as 4GB or 512MB.");
+                            if (changed)
+                            {
+                                problems.Add($"{definition.Label}: enter a size such as 4GB or 512MB.");
+                            }
+
                             continue;
                         }
 
                         value = size;
                         break;
                     case SettingKind.Number when !int.TryParse(value, out int number) || number < 0:
-                        problems.Add($"{definition.Label}: enter a whole number.");
+                        if (changed)
+                        {
+                            problems.Add($"{definition.Label}: enter a whole number.");
+                        }
+
                         continue;
                 }
             }
 
-            var doc = editor.IsGlobal ? _globalDoc : _distroDoc;
             doc.Set(definition.Section, definition.Key, value);
         }
 
@@ -344,15 +367,17 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        bool unavailable = !isGlobal && !_distroLoaded;
+        bool unavailable = isGlobal ? !_globalLoaded : !_distroLoaded;
         _rawIsGlobal = unavailable ? null : isGlobal;
         RawBox.IsEnabled = !unavailable;
         RawBox.Text = unavailable ? "" : (isGlobal ? _globalDoc : _distroDoc).ToString();
-        FileHint.Text = isGlobal
-            ? File.Exists(WslSettings.GlobalConfigPath)
+        FileHint.Text = unavailable
+            ? "Could not be read."
+            : !isGlobal
+            ? "Inside the distribution. Saved as root."
+            : File.Exists(WslSettings.GlobalConfigPath)
                 ? $"{WslSettings.GlobalConfigPath}. Shared by all WSL 2 distributions."
-                : $"{WslSettings.GlobalConfigPath} does not exist yet. It is created when you save."
-            : unavailable ? "Could not be read." : "Inside the distribution. Saved as root.";
+                : $"{WslSettings.GlobalConfigPath} does not exist yet. It is created when you save.";
     }
 
     private void CommitRaw()
@@ -398,7 +423,7 @@ public partial class SettingsWindow : Window
 
     private bool DistroChanged => _distroLoaded && _distroDoc.ToString() != _distroSaved;
 
-    private bool GlobalChanged => _globalDoc.ToString() != _globalSaved;
+    private bool GlobalChanged => _globalLoaded && _globalDoc.ToString() != _globalSaved;
 
     private async Task<bool> SaveAsync(bool restart)
     {
@@ -512,17 +537,19 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        // Compare without showing validation messages.
+        // Compare without showing validation messages. A value with a problem is not in the
+        // documents, but it is a change the user would lose.
+        bool hasProblems = false;
         if (Tabs.SelectedItem == FilesTab)
         {
             CommitRaw();
         }
         else
         {
-            ApplyForms();
+            hasProblems = ApplyForms().Count > 0;
         }
 
-        if (!DistroChanged && !GlobalChanged)
+        if (!DistroChanged && !GlobalChanged && !hasProblems)
         {
             return;
         }
@@ -536,6 +563,8 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        // WPF does not allow Close() while this event is still being handled.
+        await Task.Yield();
         _closeConfirmed = true;
         Close();
     }
@@ -640,7 +669,7 @@ public partial class SettingsWindow : Window
         }
 
         string? size = WslSettings.NormalizeSize(ResizeBox.Text);
-        if (size is null)
+        if (size is null or "0")
         {
             ShowProblems([$"Maximum disk size: enter a size such as 256GB."]);
             return;
@@ -725,18 +754,6 @@ public partial class SettingsWindow : Window
             Tabs.IsEnabled = true;
             SaveButton.IsEnabled = true;
             SaveRestartButton.IsEnabled = true;
-        }
-    }
-
-    private static string SafeReadGlobal()
-    {
-        try
-        {
-            return WslSettings.ReadGlobalConfig();
-        }
-        catch
-        {
-            return "";
         }
     }
 }

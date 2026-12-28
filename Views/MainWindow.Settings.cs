@@ -70,7 +70,7 @@ public partial class MainWindow
 
             SettingsVersionText.Text = $"DevPilot {UpdateService.CurrentVersion} ({UpdateService.Architecture})" +
                 (_availableUpdate is { } update ? $" · version {update.Version} is available: click Check Now to install it" : "");
-            SettingsVersionText.SetResourceReference(TextBlock.ForegroundProperty, _availableUpdate is null ? "Brush.TextSecondary" : "Brush.Accent");
+            SettingsVersionText.SetResourceReference(TextBlock.ForegroundProperty, _availableUpdate is null ? "Brush.TextSecondary" : "Brush.AccentText");
             SettingsAutoUpdateBox.IsChecked = prefs.CheckForUpdatesAutomatically;
             bool preRelease = UpdateService.CurrentVersion.IsPreRelease;
             SettingsPreReleaseBox.IsChecked = prefs.IncludePreReleases || preRelease;

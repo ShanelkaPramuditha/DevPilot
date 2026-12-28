@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.RegularExpressions;
+using DevPilot.Core;
 using DevPilot.Models;
 
 namespace DevPilot.Services.Wsl;
@@ -21,6 +22,9 @@ public static partial class WslMounts
 
     private const string ListScript = """
         cat /proc/mounts
+        echo '--- wsl.conf ---'
+        cat /etc/wsl.conf 2>/dev/null || true
+        echo
         echo '--- fstab ---'
         cat /etc/fstab 2>/dev/null || true
         """;
@@ -105,18 +109,28 @@ public static partial class WslMounts
     ];
 
     /// <summary>The Windows folders mounted now or listed in /etc/fstab. Starts the distribution when it is stopped.</summary>
-    public static async Task<List<FolderMount>> GetMountsAsync(string distro)
-    {
-        string output = await WslService.RunScriptAsync(distro, ListScript, asRoot: true);
-        string[] sections = output.Split("--- fstab ---");
+    public static async Task<List<FolderMount>> GetMountsAsync(string distro) =>
+        ParseMounts(await WslService.RunScriptAsync(distro, ListScript, asRoot: true));
 
-        var mounted = ParseTable(sections[0], fromProcMounts: true);
+    /// <summary>Reads the output of the list script. Drives WSL mounts by itself, such as /mnt/c, are left out.</summary>
+    internal static List<FolderMount> ParseMounts(string output)
+    {
+        string[] sections = output.Split("--- fstab ---");
+        string[] current = sections[0].Split("--- wsl.conf ---");
+        string root = (current.Length > 1 ? IniDocument.Parse(current[1]).Get("automount", "root") : null) ?? "/mnt/";
+
+        var mounted = ParseTable(current[0], fromProcMounts: true);
         var persistent = sections.Length > 1 ? ParseTable(sections[1], fromProcMounts: false) : [];
 
         var mounts = new List<FolderMount>();
         foreach (string linuxPath in mounted.Keys.Union(persistent.Keys))
         {
             var entry = persistent.GetValueOrDefault(linuxPath) ?? mounted[linuxPath];
+            if (!persistent.ContainsKey(linuxPath) && IsMountedByWsl(entry.Source, linuxPath, root))
+            {
+                continue;
+            }
+
             mounts.Add(new FolderMount(
                 WindowsPath: entry.Source,
                 LinuxPath: linuxPath,
@@ -127,6 +141,12 @@ public static partial class WslMounts
 
         return mounts.OrderBy(m => m.LinuxPath, StringComparer.Ordinal).ToList();
     }
+
+    /// <summary>Whether this is a whole drive in WSL's own place for it: its letter in /mnt or the automount root.</summary>
+    private static bool IsMountedByWsl(string source, string linuxPath, string root) =>
+        source.Length == 3
+        && (linuxPath.Equals($"/mnt/{source[0]}", StringComparison.OrdinalIgnoreCase)
+            || linuxPath.Equals($"{root.TrimEnd('/')}/{source[0]}", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The user the distribution logs in as; root when it cannot be read.</summary>
     public static async Task<DistroUser> GetDefaultUserAsync(string distro)
@@ -214,7 +234,7 @@ public static partial class WslMounts
 
     /// <summary>
     /// Reads Windows-folder mounts from /proc/mounts or /etc/fstab, keyed by
-    /// Linux path. Whole-drive mounts such as /mnt/c are left out.
+    /// Linux path. A whole drive has the source "D:\".
     /// </summary>
     private static Dictionary<string, TableEntry> ParseTable(string text, bool fromProcMounts)
     {
@@ -255,15 +275,15 @@ public static partial class WslMounts
                 continue;
             }
 
-            source = source.Replace('/', '\\');
-            if (source.TrimEnd('\\').Length <= 2)
+            source = source.Replace('/', '\\').TrimEnd('\\');
+            if (source.Length == 2)
             {
-                // A whole drive (C:\), mounted by WSL itself.
-                continue;
+                // "D:" alone would mean the current folder of that drive.
+                source += "\\";
             }
 
             bool readOnly = options.Split(',').Contains("ro");
-            entries[Unescape(fields[1])] = new TableEntry(source.TrimEnd('\\'), readOnly);
+            entries[Unescape(fields[1])] = new TableEntry(source, readOnly);
         }
 
         return entries;

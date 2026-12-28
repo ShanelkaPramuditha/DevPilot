@@ -71,7 +71,7 @@ public partial class MainWindow
     /// </summary>
     private async Task CheckRemoteSessionsAsync()
     {
-        if (_checkingRemoteSessions || !_wslInstalled)
+        if (_checkingRemoteSessions || (IsLoaded && !_wslInstalled))
         {
             return;
         }
@@ -79,6 +79,12 @@ public partial class MainWindow
         _checkingRemoteSessions = true;
         try
         {
+            // Started in the notification area, the window has not loaded and looked for WSL yet.
+            if (!_wslInstalled && !await WslService.IsInstalledAsync())
+            {
+                return;
+            }
+
             var running = (await WslService.GetInstalledAsync())
                 .Where(d => d.IsRunning && !d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
                 .ToList();
@@ -370,9 +376,21 @@ public partial class MainWindow
 
     #region Actions
 
+    /// <summary>Asks first on Arch Linux, where installing one package can mean updating all of them.</summary>
+    private bool ConfirmSystemUpdate(string distro, string packageManager, string step) =>
+        packageManager != "pacman"
+        || MessageBox.Show(this,
+            $"{step} can also update all other packages in {distro}: Arch Linux does not support updating only some of them.\n\nContinue?",
+            "Update Packages", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+
     private async void RemoteSetUpSsh_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteDistro is not { } distro || _remoteStatus is not { } status)
+        {
+            return;
+        }
+
+        if (!ConfirmSystemUpdate(distro, status.PackageManager, "Setting up the SSH server"))
         {
             return;
         }
@@ -488,6 +506,11 @@ public partial class MainWindow
             return;
         }
 
+        if (!status.TailscaleInstalled && !ConfirmSystemUpdate(distro, status.PackageManager, "Installing Tailscale"))
+        {
+            return;
+        }
+
         string hostName = RemoteAccessService.TailscaleHostName(distro, Environment.MachineName);
         await RunRemoteStepAsync($"Setting up Tailscale in {distro}: follow the terminal window to sign in...", async log =>
         {
@@ -500,9 +523,8 @@ public partial class MainWindow
 
     private void RemoteCopyCommand_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string command })
+        if (sender is Button { Tag: string command } && TryCopy(command))
         {
-            Clipboard.SetText(command);
             BusyText.Text = $"Copied: {command}";
         }
     }

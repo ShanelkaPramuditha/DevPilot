@@ -196,6 +196,9 @@ winget id (and a pattern for other editions it should recognise), and/or its pac
 ship the tool; DevPilot then shows the tool as unavailable there. Optional packages and a
 post-install script (run as root, `$1` is the distribution's default user) are supported too.
 
+On Arch Linux, installing or updating a tool also updates the distribution's other packages
+(`pacman -Syu`), because Arch does not support partial upgrades.
+
 ## Continuous integration and releases
 
 | Workflow | Runs on | Does |

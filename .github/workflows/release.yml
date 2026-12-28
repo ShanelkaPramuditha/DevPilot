@@ -209,7 +209,14 @@ jobs:
         shell: bash
         run: |
           flags=()
-          [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease) || flags+=(--latest)
+          if [[ "$PRERELEASE" == "true" ]]; then
+            flags+=(--prerelease)
+          else
+            # Only the highest version is "Latest", also when an older release is rebuilt.
+            tags="$(gh release list --exclude-drafts --exclude-pre-releases --limit 200 --json tagName --jq '.[].tagName')"
+            newest="$(printf '%s\n' "$tags" "$TAG" | sort -V | tail -n 1)"
+            [[ "$newest" == "$TAG" ]] && flags+=(--latest) || flags+=(--latest=false)
+          fi
 
           if gh release view "$TAG" > /dev/null 2>&1; then
             # Re-run: replace the files and notes of the existing release.

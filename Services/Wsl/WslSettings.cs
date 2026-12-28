@@ -184,9 +184,13 @@ public static class WslSettings
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
+    /// <summary>1 MB. Nobody means this many gigabytes, so a number without a unit is bytes from here on.</summary>
+    private const double SmallestByteCount = 1 << 20;
+
     /// <summary>
-    /// Normalises a size such as "4", "4 gb" or "512MB" to WSL's form ("4GB").
-    /// Returns null when it is not a valid size.
+    /// Normalises a size such as "4", "4 gb" or "512MB" to WSL's form ("4GB"). A small number
+    /// means gigabytes; from <see cref="SmallestByteCount"/> on it is a byte count, which is how
+    /// WSL reads a size without a unit, and stays as it is. Zero is "0". Returns null when it is not a valid size.
     /// </summary>
     public static string? NormalizeSize(string input)
     {
@@ -195,6 +199,18 @@ public static class WslSettings
         if (!match.Success)
         {
             return null;
+        }
+
+        double amount = double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+        if (amount == 0)
+        {
+            // WSL rejects "0GB".
+            return "0";
+        }
+
+        if (match.Groups[2].Length == 0 && amount >= SmallestByteCount)
+        {
+            return match.Groups[1].Value;
         }
 
         string unit = match.Groups[2].Value.ToUpperInvariant() switch
@@ -208,5 +224,16 @@ public static class WslSettings
         };
 
         return match.Groups[1].Value + unit;
+    }
+
+    /// <summary>
+    /// The size to save for a text box: a valid value equal to <paramref name="saved"/> (the one in the
+    /// file) stays as it is, anything else and zero are normalised. Returns null when it is not a valid size.
+    /// </summary>
+    public static string? ResolveSize(string input, string? saved)
+    {
+        string text = input.Trim();
+        string? size = NormalizeSize(text);
+        return size is not null and not "0" && text == saved ? saved : size;
     }
 }

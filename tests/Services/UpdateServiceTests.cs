@@ -1,3 +1,4 @@
+using System.IO;
 using DevPilot.Core;
 using DevPilot.Services.Updates;
 
@@ -98,5 +99,47 @@ public class UpdateServiceTests
         var release = UpdateService.ParseReleases(ReleasesJson).Single(r => r.Tag == "v1.5.0");
 
         Assert.Equal("New features\n• Add updates by @me in #7", UpdateService.CleanNotes(release.Notes));
+    }
+
+    [Fact]
+    public async Task CopyAsync_StopsWhenNoDataArrives()
+    {
+        using var stalled = new StalledStream();
+
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            UpdateService.CopyAsync(stalled, Stream.Null, TimeSpan.FromMilliseconds(50), _ => { }, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CopyAsync_CancellingIsNotATimeout()
+    {
+        using var stalled = new StalledStream();
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            UpdateService.CopyAsync(stalled, Stream.Null, TimeSpan.FromMinutes(1), _ => { }, cancel.Token));
+    }
+
+    [Fact]
+    public async Task CopyAsync_CopiesEverythingAndReportsProgress()
+    {
+        byte[] data = [1, 2, 3, 4];
+        using var target = new MemoryStream();
+        long received = 0;
+
+        await UpdateService.CopyAsync(new MemoryStream(data), target, TimeSpan.FromMinutes(1), bytes => received = bytes, CancellationToken.None);
+
+        Assert.Equal(data, target.ToArray());
+        Assert.Equal(4, received);
+    }
+
+    /// <summary>A connection that stays open without sending anything.</summary>
+    private sealed class StalledStream : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
     }
 }

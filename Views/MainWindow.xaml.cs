@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -469,6 +470,21 @@ public partial class MainWindow : Window
     #endregion
 
     #region Helpers
+
+    /// <summary>Puts text on the clipboard. Tells the user and returns false when another program is using it.</summary>
+    private static bool TryCopy(string text)
+    {
+        try
+        {
+            Clipboard.SetText(text);
+            return true;
+        }
+        catch (ExternalException)
+        {
+            ShowError("Could not copy: another program is using the clipboard. Please try again.");
+            return false;
+        }
+    }
 
     private static void ShowError(string message)
     {

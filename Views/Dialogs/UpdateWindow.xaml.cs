@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Input;
 using DevPilot.Core;
 using DevPilot.Models;
 using DevPilot.Services.Updates;
@@ -118,6 +119,16 @@ public partial class UpdateWindow : Window
         }
 
         Close();
+    }
+
+    /// <summary>Escape works like the button. IsCancel on the button would also close the window when it cancels a download.</summary>
+    private void Window_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Later_Click(sender, e);
+        }
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e)
