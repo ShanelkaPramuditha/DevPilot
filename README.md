@@ -54,6 +54,7 @@ global.json                  Pins the .NET SDK version
 RELEASING.md                 How to version and publish a release
 .husky/                      Git hooks: pre-commit (format, lint, build) and pre-push (tests)
 installer/                   Inno Setup script for the Windows installer
+.claude/skills/              Skills for Claude Code (listed in its README.md)
 .github/                     CI and release workflows, release-note categories, Dependabot
 DevPilot.csproj              The application (its folders are below)
 App.xaml(.cs)                Startup: applies the theme, opens Views/MainWindow.xaml
