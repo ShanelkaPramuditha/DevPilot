@@ -29,6 +29,7 @@ public partial class MainWindow
     private VmUsage? _lastVm;
     private string? _detailsDistro;
 
+    /// <summary>How important a health finding is; higher values are listed first.</summary>
     private enum Severity { Good, Info, Warning }
 
     private void InitializeUsage()

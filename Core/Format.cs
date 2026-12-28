@@ -1,7 +1,9 @@
 namespace DevPilot.Core;
 
+/// <summary>Turns values into text for the UI.</summary>
 public static class Format
 {
+    /// <summary>A size in 1024-based units, such as "512 MB" or "3.9 GB"; "—" when it is unknown, zero or negative.</summary>
     public static string Size(long? bytes)
     {
         if (bytes is not { } value || value <= 0)

@@ -10,6 +10,7 @@ public static class WindowAttention
     private const uint FlashAll = 0x3;           // caption and taskbar button
     private const uint FlashUntilForeground = 0xC;
 
+    /// <summary>Starts flashing; Windows stops it when the window gets the focus.</summary>
     public static void Flash(Window window)
     {
         var info = new FlashInfo

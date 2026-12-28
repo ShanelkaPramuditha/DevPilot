@@ -10,6 +10,7 @@ namespace DevPilot.Core;
 /// </summary>
 public sealed partial record SemanticVersion(int Major, int Minor, int Patch, string PreRelease) : IComparable<SemanticVersion>
 {
+    /// <summary>Whether the version has a pre-release label, such as "beta.2".</summary>
     public bool IsPreRelease => PreRelease.Length > 0;
 
     /// <summary>Parses "1.5.0", "v1.5.0-beta.2" or "1.5.0+abc123". Returns null when the text is not a version.</summary>
@@ -33,6 +34,7 @@ public sealed partial record SemanticVersion(int Major, int Minor, int Patch, st
             match.Groups[4].Success ? match.Groups[4].Value : "");
     }
 
+    /// <summary>Orders by the Semantic Versioning rules; any version is newer than null.</summary>
     public int CompareTo(SemanticVersion? other)
     {
         if (other is null)
@@ -62,6 +64,7 @@ public sealed partial record SemanticVersion(int Major, int Minor, int Patch, st
 
     public static bool operator >=(SemanticVersion left, SemanticVersion right) => left.CompareTo(right) >= 0;
 
+    /// <summary>The version without a "v" prefix, for example "1.5.0-beta.2".</summary>
     public override string ToString() => IsPreRelease ? $"{Major}.{Minor}.{Patch}-{PreRelease}" : $"{Major}.{Minor}.{Patch}";
 
     private static int ComparePreRelease(string left, string right)

@@ -38,13 +38,16 @@ public sealed class OnlineDistro : ObservableObject
 
     public string Support => Entry.Support;
 
+    /// <summary>Memory limit of the WSL 2 VM, which every distribution shares.</summary>
     public string DefaultRam { get; }
 
     /// <summary>Download URL for this PC's architecture, if the catalog has one.</summary>
     public string? DownloadUrl => SystemInfo.IsArm64 ? Entry.Arm64Url : Entry.Amd64Url;
 
+    /// <summary>There is a build for this PC's architecture.</summary>
     public bool IsSupportedOnThisPc => SystemInfo.IsArm64 ? Entry.Arm64 : Entry.Amd64;
 
+    /// <summary>Download size, filled in after the list is shown; null until then or when unknown.</summary>
     public long? DownloadBytes
     {
         get => _downloadBytes;
@@ -67,7 +70,7 @@ public sealed class OnlineDistro : ObservableObject
 
     public string DownloadSizeText => DownloadSizeLoading ? "…" : Format.Size(DownloadBytes);
 
-    /// <summary>Available, Installed, Running or Not for this PC.</summary>
+    /// <summary>Available, Installed, Running or "Not for this PC" (no build for its architecture).</summary>
     public string Status
     {
         get => _status;

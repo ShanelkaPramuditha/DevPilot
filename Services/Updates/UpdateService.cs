@@ -37,11 +37,13 @@ public static partial class UpdateService
         Assembly.GetEntryAssembly()?.GetCustomAttributes<AssemblyMetadataAttribute>()
             .FirstOrDefault(a => a.Key == "RepositoryUrl")?.Value);
 
+    /// <summary>Whether this build knows its repository; without it, update checks are off (local builds).</summary>
     public static bool IsConfigured => Repository is not null;
 
     /// <summary>"x64" or "arm64": the architecture of the running app, which the update keeps.</summary>
     public static string Architecture => RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64";
 
+    /// <summary>DevPilot's releases on GitHub. Only valid when <see cref="IsConfigured"/> is true.</summary>
     public static string ReleasesPageUrl => $"https://github.com/{Repository}/releases";
 
     /// <summary>
@@ -63,6 +65,7 @@ public static partial class UpdateService
         return SelectUpdate(ParseReleases(json), CurrentVersion, includePreReleases || CurrentVersion.IsPreRelease);
     }
 
+    /// <summary>The newest release above <paramref name="current"/>, or null when there is none.</summary>
     public static ReleaseInfo? SelectUpdate(IEnumerable<ReleaseInfo> releases, SemanticVersion current, bool includePreReleases) =>
         releases
             .Where(r => includePreReleases || !r.IsPreRelease)
@@ -113,7 +116,7 @@ public static partial class UpdateService
         return releases;
     }
 
-    /// <summary>The setup for this PC's architecture, for example DevPilot-1.5.0-win-x64-setup.exe.</summary>
+    /// <summary>The setup for an architecture ("x64" or "arm64"), or null if the release has none; for example DevPilot-1.5.0-win-x64-setup.exe.</summary>
     public static ReleaseAsset? FindInstaller(ReleaseInfo release, string architecture) =>
         release.Assets.FirstOrDefault(a => a.Name.EndsWith($"-win-{architecture}-setup.exe", StringComparison.OrdinalIgnoreCase));
 

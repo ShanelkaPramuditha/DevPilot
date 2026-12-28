@@ -12,6 +12,7 @@ public sealed class NavItem(TabItem tab, Action? action = null) : ObservableObje
 {
     private bool _isEnabled = true;
 
+    /// <summary>The page, or for an action a TabItem that only carries its title and icon.</summary>
     public TabItem Tab { get; } = tab;
 
     public string Group => PageInfo.GetGroup(Tab);

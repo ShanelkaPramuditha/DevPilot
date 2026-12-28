@@ -1,6 +1,10 @@
 namespace DevPilot.Models;
 
 /// <summary>A port a distribution is listening on.</summary>
+/// <param name="Protocol">"TCP" or "UDP".</param>
+/// <param name="Address">The local address it listens on; "0.0.0.0", "*" or "::" mean every interface.</param>
+/// <param name="Process">The program that owns the port; empty when unknown.</param>
+/// <param name="Pid">Process id inside the distribution, or null when unknown.</param>
 public sealed record PortInfo(string Protocol, int Port, string Address, string Process, int? Pid)
 {
     /// <summary>
@@ -18,5 +22,6 @@ public sealed record PortInfo(string Protocol, int Port, string Address, string 
     /// </summary>
     public string ProcessText => Pid is { } pid ? $"{Process} ({pid})" : Process.Length > 0 ? Process : "unknown";
 
+    /// <summary>Address to open in a Windows browser.</summary>
     public string Url => $"http://localhost:{Port}";
 }

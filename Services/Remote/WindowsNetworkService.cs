@@ -79,6 +79,7 @@ public static class WindowsNetworkService
         return ParseNetworkCategories(lines);
     }
 
+    /// <summary>Reads "adapter|category" lines, such as "Wi-Fi|Public".</summary>
     public static Dictionary<string, string> ParseNetworkCategories(IEnumerable<string> lines) =>
         lines.Select(l => l.Split('|'))
             .Where(p => p.Length == 2 && p[0].Length > 0)

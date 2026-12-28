@@ -21,6 +21,7 @@ public sealed class OutputLog
     private readonly DispatcherTimer _timer;
     private int _lineCount;
 
+    /// <summary>Writes to this box; create it on the UI thread.</summary>
     public OutputLog(TextBox box)
     {
         _box = box;
@@ -37,6 +38,7 @@ public sealed class OutputLog
         }
     }
 
+    /// <summary>Empties the box and drops lines still waiting (on the UI thread).</summary>
     public void Clear()
     {
         _pending.Clear();

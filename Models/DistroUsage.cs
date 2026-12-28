@@ -6,8 +6,10 @@ namespace DevPilot.Models;
 /// <summary>A row in the per-distribution usage table.</summary>
 public sealed record DistroUsage(WslDistro Distro)
 {
+    /// <summary>Number of processes; null when stopped or not measured.</summary>
     public int? Processes { get; init; }
 
+    /// <summary>Resident memory of the distribution's processes added up (shared pages count once per process).</summary>
     public long? MemoryBytes { get; init; }
 
     /// <summary>Space used inside the distribution's file system.</summary>
@@ -60,6 +62,7 @@ public sealed record DistroUsage(WslDistro Distro)
         ? 100.0 * used / (used + free)
         : 0;
 
+    /// <summary>Both the used and the free space are known, so a disk meter can be shown.</summary>
     public bool HasDiskUsage => DiskUsed is not null && FreeSpace is not null;
 
     public string DiskText => (DiskUsed, FreeSpace) switch

@@ -8,21 +8,24 @@ namespace DevPilot.Navigation;
 /// a subtitle, a sidebar group and a badge. The sidebar is built from the
 /// TabItems, so adding a feature page only needs a new TabItem:
 /// <code>
-/// &lt;TabItem x:Name="ToolsTab" Header="Tools"
+/// &lt;TabItem x:Name="ToolsTab" Header="Dev Tools"
 ///          nav:PageInfo.Glyph="&amp;#xE90F;"
-///          nav:PageInfo.Group="Developer tools"
-///          nav:PageInfo.Subtitle="Manage the tools installed in your distributions."&gt;
+///          nav:PageInfo.Group="Tools"
+///          nav:PageInfo.Subtitle="Install, update and remove developer tools on Windows or inside a WSL distribution."&gt;
 /// </code>
 /// Glyphs are Segoe Fluent Icons code points.
 /// </summary>
 public static class PageInfo
 {
+    /// <summary>Icon in the sidebar: a Segoe Fluent Icons code point.</summary>
     public static readonly DependencyProperty GlyphProperty =
         DependencyProperty.RegisterAttached("Glyph", typeof(string), typeof(PageInfo), new PropertyMetadata(""));
 
+    /// <summary>Line of text under the page title.</summary>
     public static readonly DependencyProperty SubtitleProperty =
         DependencyProperty.RegisterAttached("Subtitle", typeof(string), typeof(PageInfo), new PropertyMetadata(""));
 
+    /// <summary>Sidebar heading the page is listed under, for example "WSL".</summary>
     public static readonly DependencyProperty GroupProperty =
         DependencyProperty.RegisterAttached("Group", typeof(string), typeof(PageInfo), new PropertyMetadata(""));
 

@@ -9,6 +9,7 @@ namespace DevPilot.Services.Tools;
 /// </summary>
 public static class ToolCatalog
 {
+    /// <summary>Every tool, in the order the Dev Tools page lists them.</summary>
     public static IReadOnlyList<DevTool> Tools { get; } =
     [
         new("git", "Git", "Version control.", "https://git-scm.com",

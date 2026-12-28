@@ -21,6 +21,7 @@ public partial class HistoryChart : UserControl
         InitializeComponent();
     }
 
+    /// <summary>Heading above the chart; names the series.</summary>
     public string Title
     {
         get => TitleText.Text;
@@ -45,6 +46,7 @@ public partial class HistoryChart : UserControl
         Draw();
     }
 
+    /// <summary>Removes all samples and shows the empty state.</summary>
     public void Clear()
     {
         Update([], _max, _format);

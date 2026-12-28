@@ -19,6 +19,7 @@ public partial class StatTile : UserControl
         SizeChanged += (_, _) => UpdateMeterWidth();
     }
 
+    /// <summary>What the value is, for example "Memory".</summary>
     public string Label
     {
         get => LabelText.Text;

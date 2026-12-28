@@ -8,7 +8,8 @@ using DevPilot.Views;
 namespace DevPilot;
 
 /// <summary>
-/// Interaction logic for App.xaml
+/// Application startup and exit: allows one DevPilot per user, applies the theme, and opens the
+/// main window (or stays hidden when Windows started DevPilot and the user chose that).
 /// </summary>
 [SuppressMessage("Reliability", "CA1001", Justification = "The single-instance handles live as long as the app and are disposed in OnExit.")]
 public partial class App : Application
@@ -19,6 +20,7 @@ public partial class App : Application
     private Mutex? _instance;
     private EventWaitHandle? _showEvent;
 
+    /// <summary>The saved user preferences, loaded once and shared by the whole app.</summary>
     public static AppPreferences Preferences { get; } = AppPreferences.Load();
 
     protected override void OnStartup(StartupEventArgs e)

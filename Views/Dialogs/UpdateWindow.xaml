@@ -79,7 +79,7 @@
 
         <!-- Options -->
         <StackPanel Margin="0,16,0,0">
-            <CheckBox x:Name="AutoCheckBox" Content="Check for updates automatically when DevPilot starts"/>
+            <CheckBox x:Name="AutoCheckBox" Content="Check for updates automatically"/>
             <CheckBox x:Name="PreReleaseBox" Content="Include pre-releases (beta versions and release candidates)" Margin="0,6,0,0"/>
         </StackPanel>
 

@@ -10,8 +10,10 @@ namespace DevPilot.Services.Platform;
 /// </summary>
 public static partial class SystemInfo
 {
+    /// <summary>Whether Windows itself is ARM64, also when DevPilot runs as x64 under emulation.</summary>
     public static bool IsArm64 => RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64;
 
+    /// <summary>Physical memory Windows can use, or null when it cannot be read.</summary>
     public static long? TotalMemoryBytes
     {
         get

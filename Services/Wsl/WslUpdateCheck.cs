@@ -77,6 +77,7 @@ public static class WslUpdateCheck
             .Select(p => ParseVersion(p.Split(':', 2)[1]))
             .FirstOrDefault();
 
+    /// <summary>Whether a newer version is out; false when either version is unknown.</summary>
     public static bool IsUpdateAvailable(Version? installed, Version? latest) =>
         installed is not null && latest is not null && latest > installed;
 }

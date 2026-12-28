@@ -29,6 +29,7 @@ public partial class MainWindow
 
     private bool _syncingNav;
 
+    /// <summary>Whether the sidebar shows names as well as icons. Changing it animates the sidebar.</summary>
     public bool IsSidebarExpanded
     {
         get => (bool)GetValue(IsSidebarExpandedProperty);

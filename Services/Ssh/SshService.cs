@@ -17,6 +17,7 @@ public static class SshService
     public static string ResolveConfigPath(string? chosenPath) =>
         string.IsNullOrWhiteSpace(chosenPath) ? DefaultConfigPath : chosenPath;
 
+    /// <summary>Whether this is the file ssh reads by itself, so no -F option is needed.</summary>
     public static bool IsDefaultConfig(string configPath) => PathsEqual(configPath, DefaultConfigPath);
 
     /// <summary>The Windows OpenSSH client, or null when the "OpenSSH Client" Windows feature is not installed.</summary>
@@ -37,6 +38,7 @@ public static class SshService
         }
     }
 
+    /// <summary>Reads a config file; a missing file gives an empty document.</summary>
     public static SshConfigDocument Load(string path) =>
         SshConfigDocument.Parse(File.Exists(path) ? File.ReadAllText(path) : "");
 
@@ -122,6 +124,7 @@ public static class SshService
     public static string CommandFor(string alias, string configPath) =>
         IsDefaultConfig(configPath) ? $"ssh {alias}" : $"ssh -F \"{configPath}\" {alias}";
 
+    /// <summary>Shown when an action needs the OpenSSH client and it is not installed.</summary>
     public const string MissingClientMessage =
         "The OpenSSH client (ssh.exe) was not found. Install it from Settings → System → Optional features → OpenSSH Client.";
 

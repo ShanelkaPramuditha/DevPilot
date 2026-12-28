@@ -8,6 +8,7 @@ public sealed record ToolRow(DevTool Tool)
 
     public bool Installed { get; init; }
 
+    /// <summary>Installed version; null when not installed or not reported.</summary>
     public string? Version { get; init; }
 
     /// <summary>A newer version, when the package manager reports one.</summary>
@@ -28,13 +29,14 @@ public sealed record ToolRow(DevTool Tool)
 
     public string VersionText => Version ?? (Installed ? "installed" : "—");
 
-    /// <summary>Available, Installed, Update available, Not installed.</summary>
+    /// <summary>Not available here, Installed, Update available or Not installed.</summary>
     public string Status => !Supported ? "Not available here"
         : ManagedElsewhere is not null ? "Installed"
         : UpdateVersion is not null ? "Update available"
         : Installed ? "Installed"
         : "Not installed";
 
+    /// <summary>Text of the row's main button.</summary>
     public string ActionText => !Supported ? "Unavailable"
         : ManagedElsewhere is not null ? "Managed elsewhere"
         : UpdateVersion is not null ? $"Update to {UpdateVersion}"
@@ -44,6 +46,7 @@ public sealed record ToolRow(DevTool Tool)
     /// <summary>The main button does something (install or update).</summary>
     public bool CanAct => Supported && ManagedElsewhere is null && (!Installed || UpdateVersion is not null);
 
+    /// <summary>An update can be started, even when no newer version is known (distributions do not report one).</summary>
     public bool CanUpdate => Supported && ManagedElsewhere is null && Installed;
 
     public bool CanUninstall => Supported && ManagedElsewhere is null && Installed;

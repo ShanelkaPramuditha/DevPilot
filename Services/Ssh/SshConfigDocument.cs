@@ -23,6 +23,7 @@ public sealed partial class SshConfigDocument
         _newline = newline;
     }
 
+    /// <summary>Reads a config file's text; null is an empty file. Its line endings (CRLF or LF) are kept.</summary>
     public static SshConfigDocument Parse(string? text)
     {
         text ??= "";
@@ -228,6 +229,7 @@ public sealed partial class SshConfigDocument
         }
     }
 
+    /// <summary>The whole file, with the line endings it was read with.</summary>
     public override string ToString() => _lines.Count == 0 ? "" : string.Join(_newline, _lines) + _newline;
 
     private static IEnumerable<(string Keyword, string? Value)> EditedValues(SshHostEdit edit) =>

@@ -46,6 +46,7 @@ public static partial class RemoteAccessService
         fi
         """;
 
+    /// <summary>Reads the SSH server and Tailscale state. Starts the distribution when it is stopped.</summary>
     public static async Task<RemoteAccessStatus> GetStatusAsync(string distro, CancellationToken cancellationToken = default)
     {
         var lines = new List<string>();
@@ -59,6 +60,7 @@ public static partial class RemoteAccessService
         return ParseStatus(lines);
     }
 
+    /// <summary>Reads the output of the status script: "key|value" lines, then Tailscale's JSON after a marker line.</summary>
     public static RemoteAccessStatus ParseStatus(IReadOnlyList<string> lines)
     {
         int marker = lines.ToList().IndexOf("--- tailscale ---");
@@ -133,6 +135,7 @@ public static partial class RemoteAccessService
         return ParseSessionCount(lines);
     }
 
+    /// <summary>Adds up the counts in the "ssh|2" and "tailscale|1" lines.</summary>
     public static int ParseSessionCount(IEnumerable<string> lines) =>
         lines.Select(l => l.Split('|'))
             .Where(p => p.Length == 2)
@@ -202,6 +205,7 @@ public static partial class RemoteAccessService
         echo "$(grep -c . "$home/.ssh/authorized_keys") key(s) can now log in as $1."
         """;
 
+    /// <summary>Packs public keys as the Base64 text <see cref="AuthorizeKeysScript"/> expects as $2.</summary>
     public static string EncodeKeys(IEnumerable<string> publicKeys) =>
         Convert.ToBase64String(Encoding.UTF8.GetBytes(string.Join('\n', publicKeys.Select(k => k.Trim()).Where(k => k.Length > 0)) + "\n"));
 

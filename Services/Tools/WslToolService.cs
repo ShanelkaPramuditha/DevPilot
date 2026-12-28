@@ -13,6 +13,7 @@ namespace DevPilot.Services.Tools;
 /// </summary>
 public static partial class WslToolService
 {
+    /// <summary>The package managers DevPilot can install with, in the order it looks for them.</summary>
     public static readonly IReadOnlyList<string> SupportedPackageManagers = ["apt-get", "dnf", "pacman", "zypper"];
 
     /// <summary>Reads the package manager and the installed tools of a distribution.</summary>
@@ -66,6 +67,7 @@ public static partial class WslToolService
         return script.ToString();
     }
 
+    /// <summary>Turns the output of <see cref="BuildStatusScript"/> into one row per tool.</summary>
     public static (DistroToolInfo Info, List<ToolRow> Rows) ParseStatus(IEnumerable<string> lines, IReadOnlyList<DevTool> tools, string defaultUser)
     {
         string pm = "none", os = "Linux";

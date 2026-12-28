@@ -1527,7 +1527,7 @@
                                     <CheckBox x:Name="SettingsNotifyBox" Content="Tell me when long tasks finish while I'm in another app"
                                               Checked="SettingsNotify_Changed" Unchecked="SettingsNotify_Changed"/>
                                     <TextBlock Style="{StaticResource SettingHint}"
-                                               Text="Installs, updates, exports and remote access steps: a notification when the icon is in the notification area, otherwise a flashing taskbar button."/>
+                                               Text="Tool installs and updates, clones, remote access steps and new DevPilot versions: a notification when the icon is in the notification area, otherwise a flashing taskbar button."/>
                                 </StackPanel>
                             </Border>
 
@@ -1571,7 +1571,7 @@
                                     <TextBlock x:Name="SettingsVersionText" Style="{StaticResource HintText}" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SettingsAutoUpdateBox" Content="Check for updates automatically"
                                               Checked="SettingsUpdates_Changed" Unchecked="SettingsUpdates_Changed"/>
-                                    <TextBlock Style="{StaticResource SettingHint}" Text="At most every few hours, when DevPilot starts. You choose whether to install."/>
+                                    <TextBlock Style="{StaticResource SettingHint}" Text="At startup and while DevPilot runs, at most every 12 hours. You choose whether to install."/>
                                     <CheckBox x:Name="SettingsPreReleaseBox" Content="Include pre-releases (beta and release candidates)"
                                               Checked="SettingsUpdates_Changed" Unchecked="SettingsUpdates_Changed"/>
                                 </StackPanel>

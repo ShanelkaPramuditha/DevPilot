@@ -16,14 +16,18 @@ public partial class GenerateKeyWindow : Window
         Loaded += (_, _) => NameBox.Focus();
     }
 
+    /// <summary>Full path of the private key to create, set when the dialog closes with Generate.</summary>
     public string KeyPath { get; private set; } = "";
 
+    /// <summary>"ed25519" or "rsa".</summary>
     public string KeyType => (TypeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "ed25519";
 
     public string Comment => CommentBox.Text.Trim();
 
+    /// <summary>Empty for a key without a passphrase.</summary>
     public string Passphrase => PassphraseBox.Password;
 
+    /// <summary>Load the new key in ssh-agent afterwards.</summary>
     public bool AddToAgent => AddToAgentBox.IsChecked == true;
 
     private void TypeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

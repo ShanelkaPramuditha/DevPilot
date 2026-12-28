@@ -14,6 +14,7 @@ public sealed class IniDocument
         _lines = lines;
     }
 
+    /// <summary>Reads the text of an INI file; null is an empty file.</summary>
     public static IniDocument Parse(string? text)
     {
         var lines = (text ?? "").Replace("\r\n", "\n").Split('\n').ToList();
@@ -27,6 +28,7 @@ public sealed class IniDocument
         return new IniDocument(lines);
     }
 
+    /// <summary>The value without surrounding quotes, or null when the key is not set.</summary>
     public string? Get(string section, string key)
     {
         int index = FindKey(section, key);
@@ -113,6 +115,7 @@ public sealed class IniDocument
         }
     }
 
+    /// <summary>The whole file with LF line endings and one final newline.</summary>
     public override string ToString() => string.Join("\n", _lines) + "\n";
 
     private int FindSection(string section)

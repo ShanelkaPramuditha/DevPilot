@@ -17,16 +17,20 @@ public static class SshKeyService
     /// <summary>How deep to look for keys below the .ssh folder (keys are often kept in subfolders).</summary>
     private const int SearchDepth = 3;
 
+    /// <summary>The folder keys are kept in: %UserProfile%\.ssh.</summary>
     public static string SshFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh");
 
+    /// <summary>Path of a tool of the Windows OpenSSH client, or null when it is not installed.</summary>
     private static string? OpenSshTool(string name)
     {
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "OpenSSH", name);
         return File.Exists(path) ? path : null;
     }
 
+    /// <summary>ssh-keygen.exe, or null when the OpenSSH client is not installed.</summary>
     public static string? SshKeygen => OpenSshTool("ssh-keygen.exe");
 
+    /// <summary>ssh-add.exe, or null when the OpenSSH client is not installed.</summary>
     public static string? SshAdd => OpenSshTool("ssh-add.exe");
 
     /// <summary>Finds the key pairs in a folder and its subfolders.</summary>
@@ -71,8 +75,10 @@ public static class SshKeyService
         return keys.OrderBy(k => k.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    /// <summary>What a .pub file says about its key.</summary>
     public sealed record PublicKeyInfo(string Type, int? Bits, string Fingerprint, string Comment);
 
+    /// <summary>Reads a .pub file; null when it cannot be read or is not a public key.</summary>
     public static PublicKeyInfo? TryReadPublicKey(string path)
     {
         try
@@ -252,6 +258,7 @@ public static class SshKeyService
             .ToHashSet(StringComparer.Ordinal);
     }
 
+    /// <summary>Whether the Windows ssh-agent service is running.</summary>
     public static async Task<bool> IsAgentRunningAsync(CancellationToken cancellationToken = default)
     {
         var lines = new List<string>();

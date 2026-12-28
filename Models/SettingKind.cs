@@ -1,5 +1,6 @@
 namespace DevPilot.Models;
 
+/// <summary>How a setting is edited and checked.</summary>
 public enum SettingKind
 {
     /// <summary>Default / On / Off.</summary>
