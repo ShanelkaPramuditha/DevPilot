@@ -56,7 +56,7 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 
 ### Files and settings DevPilot changes
 
-Apart from its own preferences, DevPilot changes these only when you use the matching feature. The previous version of a file is kept next to it with `.devpilot.bak` added.
+Apart from its own preferences, DevPilot changes these only when you use the matching feature. Where the table says Yes, the previous version of the file is kept next to it with `.devpilot.bak` added.
 
 | Where | What | Backup |
 |---|---|---|
@@ -66,12 +66,15 @@ Apart from its own preferences, DevPilot changes these only when you use the mat
 | `/etc/wsl.conf` in a distribution | Settings of that distribution | Yes |
 | `/etc/fstab` in a distribution | Automatic folder mounts | Yes |
 | `/etc/ssh/sshd_config.d/10-devpilot.conf` in a distribution | SSH server port (2022) for remote access | No |
+| `/etc/ssh/sshd_config` in a distribution | An `Include` line for the folder above, if it is missing | No |
 | `~/.ssh/authorized_keys` in a distribution | Keys you allow to log in | No |
 | Windows Firewall and port forwards | Rules named "DevPilot remote access", and port 2222 forwarded to 2022 (not in mirrored networking mode) | No |
+| Windows network settings | Network set to private, if you click **Make Private** on the Remote Access page | No |
 | Windows startup apps | Entry that starts DevPilot when you sign in | No |
 
 Uninstalling DevPilot leaves all of these in place. Before you uninstall, turn off **Start DevPilot when I sign in to
 Windows** on the Settings page, and click **Remove** in step 2 of the Remote Access page if you allowed access from your network.
+**Remove** does not undo **Make Private**: to do that, set the network back to public in Windows Settings.
 
 ## Build, run and test
 
