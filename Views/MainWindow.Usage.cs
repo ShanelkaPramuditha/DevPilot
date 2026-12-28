@@ -26,6 +26,9 @@ public partial class MainWindow
     private readonly List<(DateTime Time, double Value)> _memoryHistory = [];
     private readonly DispatcherTimer _usageTimer = new();
     private bool _usageRefreshing;
+
+    /// <summary>Set while the rows are replaced, so restoring the selection does not count as a click.</summary>
+    private bool _replacingUsageRows;
     private VmUsage? _lastVm;
     private string? _detailsDistro;
 
@@ -236,6 +239,7 @@ public partial class MainWindow
     {
         string? selected = (UsageList.SelectedItem as DistroUsage)?.Name ?? _detailsDistro;
 
+        _replacingUsageRows = true;
         _usage.Clear();
         foreach (var row in rows)
         {
@@ -247,6 +251,7 @@ public partial class MainWindow
         UsageList.SelectedItem = _usage.FirstOrDefault(u => u.Name == selected)
             ?? _usage.FirstOrDefault(u => u.IsRunning)
             ?? _usage.FirstOrDefault();
+        _replacingUsageRows = false;
 
         int running = _usage.Count(u => u.IsRunning);
         long diskFiles = _usage.Sum(u => u.Distro.DiskBytes ?? 0);
@@ -284,7 +289,7 @@ public partial class MainWindow
 
     private async void UsageList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_usageRefreshing && UsageList.SelectedItem is DistroUsage row && row.Name != _detailsDistro)
+        if (!_replacingUsageRows && UsageList.SelectedItem is DistroUsage row && row.Name != _detailsDistro)
         {
             await ShowDetailsAsync();
         }
@@ -327,6 +332,11 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            if (_detailsDistro != row.Name)
+            {
+                return;
+            }
+
             DetailsHint.Text = $"Could not read details: {ex.Message}";
             SetDetails(null, "", "");
         }
