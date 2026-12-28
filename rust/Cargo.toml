@@ -14,10 +14,12 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # Windows has its own TLS and certificate store, which keeps the program small.
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["accesskit"] }
+rfd = { version = "0.17", default-features = false }
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 windows-registry = "0.6"
 windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

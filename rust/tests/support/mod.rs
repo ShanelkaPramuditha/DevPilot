@@ -1,5 +1,8 @@
 //! A stand-in for wsl.exe that answers from a script instead of starting programs.
 
+// Each test file uses only some of these.
+#![allow(dead_code)]
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

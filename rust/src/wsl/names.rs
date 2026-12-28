@@ -14,3 +14,22 @@ pub fn validate(name: &str) -> Result<(), &'static str> {
 
     Ok(())
 }
+
+/// `validate`, and that no distribution has the name yet. WSL compares names without case.
+pub fn validate_new<'a>(name: &str, existing: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    validate(name)?;
+    if existing.into_iter().any(|taken| taken.eq_ignore_ascii_case(name)) {
+        return Err(format!("A distribution named {name} already exists."));
+    }
+    Ok(())
+}
+
+/// A free name for a copy: Ubuntu → Ubuntu-copy, Ubuntu-copy-2...
+pub fn suggest_copy(original: &str, existing: &[&str]) -> String {
+    let free = |name: &String| !existing.iter().any(|taken| taken.eq_ignore_ascii_case(name));
+    let first = format!("{original}-copy");
+    if free(&first) {
+        return first;
+    }
+    (2..).map(|number| format!("{first}-{number}")).find(free).unwrap_or(first)
+}

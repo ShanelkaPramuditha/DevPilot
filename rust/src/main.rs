@@ -4,7 +4,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use devpilot::ui::App;
-use devpilot::wsl::{SystemRunner, Wsl};
+use devpilot::wsl::{SystemRunner, Wsl, settings};
 use devpilot::{platform, preferences};
 use eframe::egui::{self, ViewportBuilder};
 
@@ -33,7 +33,7 @@ fn main() {
         centered: true,
         ..Default::default()
     };
-    let app = App::new(Wsl::new(Box::new(SystemRunner)), preferences::default_path());
+    let app = App::new(Wsl::new(Box::new(SystemRunner)), preferences::default_path(), settings::shared_path());
     let result = eframe::run_native("DevPilot", options, Box::new(|_| Ok(Box::new(Window(app)))));
     if let Err(error) = result {
         platform::show_error(&format!("DevPilot could not open its window. It needs OpenGL 2.0 or later.\n\n{error}"));

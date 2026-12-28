@@ -1,10 +1,12 @@
 //! The Installed page: the distributions and what can be done with them.
 
-use eframe::egui::{Key, Modifiers, RichText, ScrollArea, Ui};
+use eframe::egui::{Button, Key, Modifiers, RichText, ScrollArea, Ui};
 
 use super::actions::Action;
+use super::widgets::Sort;
 use super::{App, Installed, theme, widgets};
 use crate::core::format;
+use crate::wsl::Distro;
 
 const COLUMNS: [(&str, f32); 5] =
     [("Name", 3.0), ("State", 1.4), ("WSL version", 1.2), ("Disk file", 1.2), ("Location", 4.0)];
@@ -22,34 +24,48 @@ impl App {
             }
             Installed::Failed(error) => return widgets::placeholder(ui, "The distributions could not be read", error),
             Installed::Ready(list) if list.is_empty() => {
-                return widgets::placeholder(
+                widgets::placeholder(
                     ui,
                     "No distributions yet",
-                    "Choose one on the Available page to install it.",
+                    "Choose one on the Available page to install it, or import a backup.",
                 );
+                let mut request = None;
+                ui.vertical_centered(|ui| {
+                    if ui.button("Import...").clicked() {
+                        request = Some(Action::Import);
+                    }
+                });
+                if let Some(action) = request {
+                    self.request(&ui.ctx().clone(), action);
+                }
+                return;
             }
             Installed::Ready(_) => {}
         }
 
         let mut request = None;
-        if let Some(distro) = self.selected_distro() {
-            ui.horizontal_wrapped(|ui| {
-                for action in Action::all(&distro.name) {
-                    let enabled = action.applies_to(distro) && self.can_run(&action);
+        ui.horizontal_wrapped(|ui| {
+            if let Some(distro) = self.selected_distro() {
+                let (buttons, more): (Vec<_>, Vec<_>) = Action::all(distro).into_iter().partition(Action::has_button);
+                for action in buttons {
+                    let enabled = self.can_run(&action);
                     let clicked = match action {
                         Action::Terminal(_) => widgets::primary_button(ui, action.label(), enabled).clicked(),
-                        _ => ui.add_enabled(enabled, eframe::egui::Button::new(action.label())).clicked(),
+                        _ => ui.add_enabled(enabled, Button::new(action.label())).clicked(),
                     };
                     if clicked {
                         request = Some(action);
                     }
                 }
-            });
-        }
+                ui.menu_button("More", |ui| self.menu(ui, more, &mut request));
+            }
+            ui.menu_button("WSL", |ui| self.menu(ui, Action::general().into(), &mut request));
+        });
 
         let mut select = None;
+        let mut sort = self.installed_sort;
         widgets::card(ui, |ui| {
-            widgets::table_header(ui, &COLUMNS);
+            widgets::sort_header(ui, &COLUMNS, &mut sort);
             ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for distro in self.distros() {
@@ -89,19 +105,17 @@ impl App {
                     if row.double_clicked() {
                         request = Some(Action::Terminal(distro.name.clone()));
                     }
-                    row.context_menu(|ui| {
-                        for action in Action::all(&distro.name) {
-                            let enabled = action.applies_to(distro) && self.can_run(&action);
-                            if ui.add_enabled(enabled, eframe::egui::Button::new(action.label())).clicked() {
-                                request = Some(action);
-                                ui.close();
-                            }
-                        }
-                    });
+                    row.context_menu(|ui| self.menu(ui, Action::all(distro), &mut request));
                 }
             });
         });
 
+        if sort != self.installed_sort {
+            self.installed_sort = sort;
+            if let Installed::Ready(distros) = &mut self.installed {
+                super::installed::sort(distros, sort);
+            }
+        }
         self.arrow_keys(ui);
         if select.is_some() {
             self.selected = select;
@@ -111,6 +125,15 @@ impl App {
         }
         if let Some(action) = request {
             self.request(&ui.ctx().clone(), action);
+        }
+    }
+
+    fn menu(&self, ui: &mut Ui, actions: Vec<Action>, request: &mut Option<Action>) {
+        for action in actions {
+            if ui.add_enabled(self.can_run(&action), Button::new(action.label())).clicked() {
+                *request = Some(action);
+                ui.close();
+            }
         }
     }
 
@@ -143,6 +166,22 @@ impl App {
     }
 
     pub(super) fn dialog_open(&self) -> bool {
-        self.question.is_some() || self.error.is_some() || self.palette.is_some()
+        self.dialog.is_some() || self.question.is_some() || self.error.is_some() || self.palette.is_some()
+    }
+}
+
+/// Sorts by a column of the table.
+pub(super) fn sort(distros: &mut [Distro], sort: Sort) {
+    let name = |d: &Distro| d.name.to_lowercase();
+    match sort.column {
+        None => return,
+        Some(0) => distros.sort_by_key(name),
+        Some(1) => distros.sort_by_key(|d| (!d.running, name(d))),
+        Some(2) => distros.sort_by_key(|d| (d.version, name(d))),
+        Some(3) => distros.sort_by_key(|d| (d.disk_bytes, name(d))),
+        Some(_) => distros.sort_by_key(|d| (d.location.clone(), name(d))),
+    }
+    if sort.descending {
+        distros.reverse();
     }
 }

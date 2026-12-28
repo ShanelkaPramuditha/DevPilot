@@ -89,6 +89,7 @@ pub fn install(ctx: &egui::Context) {
             style.spacing.item_spacing = egui::vec2(8.0, 8.0);
             style.spacing.button_padding = egui::vec2(12.0, 6.0);
             style.spacing.interact_size.y = 30.0;
+            style.spacing.menu_margin = 10.into();
             for (name, size) in [(TextStyle::Body, 14.0), (TextStyle::Button, 14.0), (TextStyle::Small, 12.0)] {
                 style.text_styles.insert(name, FontId::proportional(size));
             }

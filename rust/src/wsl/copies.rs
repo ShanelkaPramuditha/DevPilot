@@ -1,0 +1,134 @@
+//! Copies and backups of distributions, and changes to their disks.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::{Distro, Wsl};
+use crate::core::format;
+use crate::core::ini::Ini;
+use crate::platform;
+
+/// What `Wsl::clone_distro` does: worked out first, so the user can be told where the copy goes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClonePlan {
+    pub name: String,
+    pub location: PathBuf,
+}
+
+impl ClonePlan {
+    /// The copy goes next to the original, or to WSL's own folder when that is unknown.
+    pub fn new(original: &Distro, name: &str) -> Self {
+        let parent = original.location.as_deref().map(Path::new).and_then(Path::parent);
+        let parent = parent.map_or_else(|| platform::local_data().join("wsl"), Path::to_path_buf);
+        Self { name: name.into(), location: parent.join(name) }
+    }
+
+    /// Checks the free space: the copy is written twice, first to a temporary file.
+    pub fn check_space(&self, original: &Distro) -> Result<(), String> {
+        let space = |folder: &Path| platform::drive_space(&folder.to_string_lossy());
+        let (temp, target) = (space(&std::env::temp_dir()), space(&self.location));
+        match original.disk_bytes.and_then(|size| shortage(temp, target, size)) {
+            Some((drive, needed)) => Err(format!(
+                "Not enough free disk space to clone {}: about {} is needed on {drive}",
+                original.name,
+                format::size(Some(needed))
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+type Drive = Option<(String, u64)>;
+
+/// The first drive without enough free space, and what it needs. An unknown drive does not count.
+pub fn shortage(temp: Drive, target: Drive, size: u64) -> Option<(String, u64)> {
+    if let (Some((a, _)), Some((b, _))) = (&temp, &target)
+        && a.eq_ignore_ascii_case(b)
+    {
+        return temp.filter(|(_, free)| *free < size * 2).map(|(drive, _)| (drive, size * 2));
+    }
+    [temp, target].into_iter().flatten().find(|(_, free)| *free < size).map(|(drive, _)| (drive, size))
+}
+
+fn is_disk_image(file: &Path) -> bool {
+    file.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("vhdx"))
+}
+
+/// Paths come from the user, so `Path` has to be text for wsl.exe.
+fn text(path: &Path) -> Result<&str, String> {
+    path.to_str().ok_or_else(|| format!("{} contains characters that WSL cannot use.", path.display()))
+}
+
+impl Wsl {
+    pub fn export(&self, distro: &str, file: &Path) -> Result<(), String> {
+        let args = ["--export", distro, text(file)?, "--vhd"];
+        self.command(if is_disk_image(file) { &args } else { &args[..3] })
+    }
+
+    pub fn import(&self, name: &str, location: &Path, file: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(location).map_err(|error| format!("{}: {error}", location.display()))?;
+        let args = ["--import", name, text(location)?, text(file)?, "--vhd"];
+        self.command(if is_disk_image(file) { &args } else { &args[..4] })
+    }
+
+    /// Copies a distribution: exports it to a temporary file and imports that. The copy logs in as
+    /// the same user. WSL 2 distributions are copied as a disk image, which is faster.
+    pub fn clone_distro(&self, original: &Distro, plan: &ClonePlan) -> Result<(), String> {
+        // Imported distributions log in as root unless wsl.conf says otherwise.
+        let user = self.login_name(&original.name);
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+        let extension = if original.version == 2 { "vhdx" } else { "tar" };
+        let file = std::env::temp_dir().join(format!("devpilot-clone-{time:x}.{extension}"));
+
+        let copied = self.export(&original.name, &file).and_then(|()| self.import(&plan.name, &plan.location, &file));
+        let _ = std::fs::remove_file(&file);
+        copied?;
+
+        if matches!(user.as_str(), "" | "root") || self.login_name(&plan.name) == user {
+            return Ok(());
+        }
+        let mut conf = Ini::parse(&self.read_conf(&plan.name)?);
+        conf.set("user", "default", &user);
+        self.write_conf(&plan.name, &conf.to_string())?;
+        self.stop(&plan.name)
+    }
+
+    fn login_name(&self, distro: &str) -> String {
+        self.user_script(distro, "id -un").unwrap_or_default().trim().into()
+    }
+
+    /// Deletes a distribution and everything in it.
+    pub fn unregister(&self, distro: &str) -> Result<(), String> {
+        self.command(&["--unregister", distro])
+    }
+
+    /// Converts a distribution to WSL 1 or 2.
+    pub fn set_version(&self, distro: &str, version: u8) -> Result<(), String> {
+        self.command(&["--set-version", distro, &version.to_string()])
+    }
+
+    /// Stops every distribution and the virtual machine.
+    pub fn shutdown(&self) -> Result<(), String> {
+        self.command(&["--shutdown"])
+    }
+
+    /// Lets the disk file give freed space back to Windows. Some WSL versions refuse without `force`;
+    /// their message then contains "allow-unsafe".
+    pub fn set_sparse(&self, distro: &str, sparse: bool, force: bool) -> Result<(), String> {
+        self.stop(distro)?;
+        let args = ["--manage", distro, "--set-sparse", if sparse { "true" } else { "false" }, "--allow-unsafe"];
+        self.command(if force { &args } else { &args[..4] })
+    }
+
+    /// Sets the maximum size of the disk, such as "256GB".
+    pub fn resize(&self, distro: &str, size: &str) -> Result<(), String> {
+        self.stop(distro)?;
+        self.command(&["--manage", distro, "--resize", size])
+    }
+
+    pub fn move_to(&self, distro: &str, folder: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+        self.stop(distro)?;
+        self.command(&["--manage", distro, "--move", text(folder)?])
+    }
+}

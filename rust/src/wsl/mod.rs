@@ -1,11 +1,15 @@
 //! Everything that talks to wsl.exe or reads WSL data.
 
 pub mod catalog;
+pub mod copies;
 pub mod health;
+pub mod mounts;
 pub mod names;
 mod process;
+pub mod settings;
 pub mod usage;
 
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -64,6 +68,8 @@ pub struct Distro {
     pub location: Option<String>,
     /// Size of its virtual disk file.
     pub disk_bytes: Option<u64>,
+    /// Its virtual disk file; none for WSL 1.
+    pub disk_file: Option<PathBuf>,
 }
 
 /// The commands DevPilot gives to wsl.exe. They block, so call them from a worker thread.
@@ -112,7 +118,12 @@ impl Wsl {
                     None => state == "Running",
                 };
                 let storage = platform::storage(&distro.name);
-                Distro { location: storage.location, disk_bytes: storage.disk_bytes, ..distro }
+                Distro {
+                    location: storage.location,
+                    disk_bytes: storage.disk_bytes,
+                    disk_file: storage.disk_file,
+                    ..distro
+                }
             })
             .collect())
     }
@@ -172,14 +183,28 @@ impl Wsl {
     fn script(&self, distro: &str, script: &str, args: &[&str]) -> Result<String, String> {
         let mut all = vec!["--distribution", distro, "--user", "root", "--exec", "sh", "-s", "--"];
         all.extend(args);
+        self.shell(&all, script)
+    }
+
+    /// Runs a shell script as the user the distribution logs in as.
+    fn user_script(&self, distro: &str, script: &str) -> Result<String, String> {
+        self.shell(&["--distribution", distro, "--exec", "sh", "-s"], script)
+    }
+
+    fn shell(&self, args: &[&str], script: &str) -> Result<String, String> {
         // Linux shells need LF line endings.
         let script = script.replace("\r\n", "\n");
-        self.runner.run(&all, Some(&script), Some(Duration::from_secs(60)))?.check()
+        self.runner.run(args, Some(&script), Some(Duration::from_secs(60)))?.check()
     }
 
     fn command(&self, args: &[&str]) -> Result<(), String> {
         self.runner.run(args, None, None)?.check().map(drop)
     }
+}
+
+/// Text as one word of a shell script, whatever is in it.
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 /// Reads the "NAME STATE VERSION" table into distributions and their state as printed.

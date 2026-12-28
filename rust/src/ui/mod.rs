@@ -3,8 +3,11 @@
 
 mod actions;
 mod available;
+mod copies;
 mod installed;
+mod mounts;
 mod palette;
+mod settings;
 mod theme;
 mod usage;
 mod widgets;
@@ -16,13 +19,14 @@ use std::thread;
 
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, RichText, ThemePreference, Ui};
 
+use crate::platform::{self, Pick};
 use crate::preferences;
 use crate::wsl::catalog::Entry;
 use crate::wsl::usage::Snapshot;
 use crate::wsl::{Distro, Wsl};
-use actions::Action;
 use palette::CommandPalette;
 use usage::UsagePage;
+use widgets::Sort;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -61,6 +65,8 @@ impl Page {
     }
 }
 
+type Then = Box<dyn FnOnce(&mut App, &egui::Context) + Send>;
+
 /// What a worker thread reports.
 enum Message {
     /// The installed distributions, or `None` when WSL itself is missing.
@@ -68,8 +74,8 @@ enum Message {
     /// What can be installed, or why it could not be loaded.
     Catalog(Result<Vec<Entry>, String>),
     Usage(Result<Snapshot, String>),
-    /// An action finished: what to say, or what went wrong.
-    Done(Result<String, String>),
+    /// Something else finished; this uses its result.
+    Then(Then),
     /// Something outside DevPilot may have changed the distributions.
     Changed,
 }
@@ -87,7 +93,15 @@ struct Question {
     title: String,
     text: String,
     button: String,
-    action: Action,
+    yes: Then,
+}
+
+/// A window on top of the page.
+enum Dialog {
+    Clone(copies::CloneForm),
+    Import(copies::ImportForm),
+    Mounts(mounts::MountsDialog),
+    Settings(Box<settings::SettingsDialog>),
 }
 
 pub struct App {
@@ -95,11 +109,14 @@ pub struct App {
     sender: Sender<Message>,
     receiver: Receiver<Message>,
     preferences: Option<PathBuf>,
+    /// The .wslconfig file.
+    shared_config: Option<PathBuf>,
     ready: bool,
 
     page: Page,
     page_chosen: bool,
     installed: Installed,
+    installed_sort: Sort,
     selected: Option<String>,
     listing: bool,
     list_again: bool,
@@ -112,6 +129,7 @@ pub struct App {
 
     usage: UsagePage,
     palette: Option<CommandPalette>,
+    dialog: Option<Dialog>,
     question: Option<Question>,
     error: Option<String>,
     /// What is running now; other actions wait until it is done.
@@ -120,18 +138,21 @@ pub struct App {
 }
 
 impl App {
-    /// `preferences` is the file the theme is kept in; without one it is not saved.
-    pub fn new(wsl: Wsl, preferences: Option<PathBuf>) -> Self {
+    /// `preferences` is the file the theme is kept in and `shared_config` the .wslconfig file;
+    /// without them nothing is saved there.
+    pub fn new(wsl: Wsl, preferences: Option<PathBuf>, shared_config: Option<PathBuf>) -> Self {
         let (sender, receiver) = channel();
         Self {
             wsl: Arc::new(wsl),
             sender,
             receiver,
             preferences,
+            shared_config,
             ready: false,
             page: Page::Installed,
             page_chosen: false,
             installed: Installed::Loading,
+            installed_sort: Sort::default(),
             selected: None,
             listing: false,
             list_again: false,
@@ -142,6 +163,7 @@ impl App {
             chosen_entry: None,
             usage: UsagePage::default(),
             palette: None,
+            dialog: None,
             question: None,
             error: None,
             busy: None,
@@ -172,6 +194,7 @@ impl App {
         let page = egui::Frame::new().fill(colors.background).inner_margin(egui::Margin::symmetric(24, 18));
         egui::CentralPanel::default().frame(page).show(ui, |ui| self.page(ui));
 
+        self.show_dialog(&ctx);
         self.show_question(&ctx);
         self.show_error(&ctx);
         self.show_palette(&ctx);
@@ -187,12 +210,73 @@ impl App {
         });
     }
 
+    /// Runs one change to WSL at a time and hands over its result; an error is shown. Starting while
+    /// stopping has no good outcome, so nothing happens when something else is running.
+    fn operate<T: Send + 'static>(
+        &mut self,
+        ctx: &egui::Context,
+        busy: &str,
+        task: impl FnOnce(&Wsl) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&mut App, &egui::Context, T) + Send + 'static,
+    ) {
+        if self.busy.is_some() {
+            return;
+        }
+
+        self.busy = Some(busy.into());
+        self.status.clear();
+        self.work(ctx, move |wsl| {
+            let result = task(wsl);
+            Message::Then(Box::new(move |app, ctx| {
+                app.busy = None;
+                match result {
+                    Ok(value) => done(app, ctx, value),
+                    Err(error) => app.error = Some(error),
+                }
+                app.refresh(ctx);
+            }))
+        });
+    }
+
+    fn ask(
+        &mut self,
+        title: &str,
+        text: &str,
+        button: &str,
+        yes: impl FnOnce(&mut App, &egui::Context) + Send + 'static,
+    ) {
+        self.question =
+            Some(Question { title: title.into(), text: text.into(), button: button.into(), yes: Box::new(yes) });
+    }
+
+    /// Lets the user choose a file or folder; nothing happens when they cancel.
+    fn pick(
+        &mut self,
+        ctx: &egui::Context,
+        pick: Pick,
+        title: &str,
+        done: impl FnOnce(&mut App, PathBuf) + Send + 'static,
+    ) {
+        let title = title.to_string();
+        self.work(ctx, move |_| {
+            let chosen = platform::pick(pick, &title);
+            Message::Then(Box::new(move |app, _| {
+                if let Some(chosen) = chosen {
+                    done(app, chosen);
+                }
+            }))
+        });
+    }
+
     fn receive(&mut self, ctx: &egui::Context, message: Message) {
         match message {
             Message::Installed(result) => {
                 self.listing = false;
                 self.installed = match result {
-                    Ok(Some(distros)) => Installed::Ready(distros),
+                    Ok(Some(mut distros)) => {
+                        installed::sort(&mut distros, self.installed_sort);
+                        Installed::Ready(distros)
+                    }
                     Ok(None) => Installed::NoWsl,
                     Err(error) => Installed::Failed(error),
                 };
@@ -206,14 +290,7 @@ impl App {
                 self.catalog = Some(result);
             }
             Message::Usage(result) => self.usage.receive(result),
-            Message::Done(result) => {
-                self.busy = None;
-                match result {
-                    Ok(status) => self.status = status,
-                    Err(error) => self.error = Some(error),
-                }
-                self.refresh(ctx);
-            }
+            Message::Then(then) => then(self, ctx),
             Message::Changed => self.list(ctx),
         }
     }
@@ -290,7 +367,7 @@ impl App {
         let palette = pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::P) || pressed(Modifiers::COMMAND, Key::K);
 
         // A dialog keeps the keyboard to itself.
-        if self.question.is_some() || self.error.is_some() {
+        if self.dialog.is_some() || self.question.is_some() || self.error.is_some() {
             return;
         }
 
@@ -394,6 +471,18 @@ impl App {
         }
     }
 
+    fn show_dialog(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.dialog.take() else {
+            return;
+        };
+        self.dialog = match dialog {
+            Dialog::Clone(form) => form.show(self, ctx),
+            Dialog::Import(form) => form.show(self, ctx),
+            Dialog::Mounts(dialog) => dialog.show(self, ctx),
+            Dialog::Settings(dialog) => dialog.show(self, ctx),
+        };
+    }
+
     fn show_question(&mut self, ctx: &egui::Context) {
         let Some(question) = &self.question else {
             return;
@@ -422,7 +511,7 @@ impl App {
             && let Some(question) = self.question.take()
             && yes
         {
-            self.run(ctx, question.action);
+            (question.yes)(self, ctx);
         }
     }
 

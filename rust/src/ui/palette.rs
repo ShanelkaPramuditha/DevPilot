@@ -24,12 +24,14 @@ impl App {
             Page::ALL.map(|page| (format!("Go to {}", page.title()), Command::Open(page))).into_iter().collect();
         commands.push(("Refresh".into(), Command::Refresh));
         for distro in self.distros() {
-            for action in Action::all(&distro.name) {
-                if action.applies_to(distro) && self.can_run(&action) {
+            for action in Action::all(distro) {
+                if self.can_run(&action) {
                     commands.push((format!("{}: {}", action.label(), distro.name), Command::Run(action)));
                 }
             }
         }
+        let general = Action::general().into_iter().filter(|action| self.can_run(action));
+        commands.extend(general.map(|action| (action.label().to_string(), Command::Run(action))));
         commands
     }
 

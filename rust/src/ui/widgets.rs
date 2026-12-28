@@ -42,6 +42,35 @@ pub fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
     }
 }
 
+/// The column a table is sorted by; none keeps the order it came in.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Sort {
+    pub column: Option<usize>,
+    pub descending: bool,
+}
+
+/// `table_header` whose titles sort the table; a second click turns the order around.
+pub fn sort_header(ui: &mut Ui, columns: &[(&str, f32)], sort: &mut Sort) {
+    let color = theme::palette(ui).muted;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    for (index, ((title, _), cell)) in columns.iter().zip(cells(rect, columns)).enumerate() {
+        let sorted = sort.column == Some(index);
+        let mark = match (sorted, sort.descending) {
+            (false, _) => "",
+            (true, false) => " \u{23F6}",
+            (true, true) => " \u{23F7}",
+        };
+        let text = RichText::new(format!("{title}{mark}")).size(12.0).color(color);
+        let clicked = cell_ui(ui, cell, |ui| {
+            let label = ui.add(Label::new(text).truncate().selectable(false).sense(Sense::click()));
+            label.on_hover_text(format!("Sort by {}", title.to_lowercase())).clicked()
+        });
+        if clicked {
+            *sort = Sort { column: Some(index), descending: sorted && !sort.descending };
+        }
+    }
+}
+
 /// A row that can be clicked and selected as a whole. `label` is what a screen reader says.
 pub fn table_row(
     ui: &mut Ui,
@@ -92,10 +121,10 @@ fn cells<'a>(row: Rect, columns: &'a [(&str, f32)]) -> impl Iterator<Item = Rect
     })
 }
 
-fn cell_ui<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) {
+fn cell_ui<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
     let mut cell = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
     cell.set_clip_rect(rect.intersect(ui.clip_rect()));
-    add(&mut cell);
+    add(&mut cell)
 }
 
 /// A bordered area that groups related things.

@@ -1,0 +1,100 @@
+//! Cloning, exporting and importing.
+
+mod support;
+
+use std::path::Path;
+
+use devpilot::wsl::copies::{ClonePlan, shortage};
+use devpilot::wsl::{Distro, names};
+use support::{failed, ok, wsl};
+
+fn drive(name: &str, free: u64) -> Option<(String, u64)> {
+    Some((name.into(), free))
+}
+
+#[test]
+fn names_of_new_distributions() {
+    let existing = ["Ubuntu-26.04", "Debian"];
+    assert!(names::validate_new("my_distro.2", existing).is_ok());
+    for name in ["", "my distro", "ubuntu/dev", "debian"] {
+        assert!(names::validate_new(name, existing).is_err(), "{name}");
+    }
+    assert_eq!(names::suggest_copy("Debian", &existing), "Debian-copy");
+    assert_eq!(names::suggest_copy("Debian", &["Debian", "Debian-copy", "debian-copy-2"]), "Debian-copy-3");
+}
+
+#[test]
+fn a_clone_is_written_twice() {
+    assert_eq!(shortage(drive("C:", 15), drive("c:", 15), 7), None);
+    assert_eq!(shortage(drive("C:", 15), drive("c:", 15), 8), drive("C:", 16));
+    assert_eq!(shortage(drive("C:", 15), drive("D:", 5), 5), None);
+    assert_eq!(shortage(drive("C:", 15), drive("D:", 5), 10), drive("D:", 10));
+    assert_eq!(shortage(drive("C:", 15), drive("D:", 5), 20), drive("C:", 20));
+    assert_eq!(shortage(drive("C:", 15), None, 10), None);
+}
+
+fn plan(name: &str) -> (Distro, ClonePlan, std::path::PathBuf) {
+    let folder = std::env::temp_dir().join(format!("devpilot-{name}-{}", std::process::id()));
+    let location = folder.join("Ubuntu").to_string_lossy().into_owned();
+    let original = Distro { name: "Ubuntu".into(), version: 2, location: Some(location), ..Default::default() };
+    let plan = ClonePlan::new(&original, name);
+    (original, plan, folder)
+}
+
+#[test]
+fn a_clone_logs_in_as_the_same_user() {
+    let (original, plan, folder) = plan("dev");
+    assert_eq!(plan.location, folder.join("dev"));
+    let (wsl, calls) = wsl(|args, script| match args {
+        [_, "Ubuntu", .., "-s"] if script == "id -un" => ok("shanelka\n"),
+        [_, "dev", .., "-s"] if script == "id -un" => ok("root\n"),
+        _ if script.contains("printf") => {
+            assert!(script.contains("[user]\ndefault=shanelka"), "{script}");
+            ok("")
+        }
+        _ => ok(""),
+    });
+    wsl.clone_distro(&original, &plan).unwrap();
+
+    let calls = calls.lock().unwrap();
+    let export = calls.iter().find(|call| call.starts_with("--export Ubuntu ")).unwrap();
+    assert!(export.ends_with(".vhdx --vhd"), "{export}");
+    assert!(calls.iter().any(|call| call.starts_with("--import dev ") && call.ends_with(" --vhd")));
+    assert_eq!(calls.last().unwrap(), "--terminate dev");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_failed_export_is_not_imported() {
+    let (original, plan, _) = plan("never");
+    let (wsl, calls) = wsl(|args, _| if args[0] == "--export" { failed("disk full") } else { ok("root") });
+    assert_eq!(wsl.clone_distro(&original, &plan).unwrap_err(), "disk full");
+    assert!(!calls.lock().unwrap().iter().any(|call| call.starts_with("--import")));
+}
+
+#[test]
+fn archives_and_disk_images_are_exported_differently() {
+    let (wsl, calls) = wsl(|_, _| ok(""));
+    wsl.export("Ubuntu", Path::new("/b/u.tar")).unwrap();
+    wsl.export("Ubuntu", Path::new("/b/u.VHDX")).unwrap();
+    assert_eq!(*calls.lock().unwrap(), ["--export Ubuntu /b/u.tar", "--export Ubuntu /b/u.VHDX --vhd"]);
+}
+
+#[test]
+fn disk_changes_stop_the_distribution_first() {
+    let (wsl, calls) = wsl(|_, _| ok(""));
+    wsl.set_sparse("Ubuntu", true, false).unwrap();
+    wsl.set_sparse("Ubuntu", false, true).unwrap();
+    wsl.resize("Ubuntu", "256GB").unwrap();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            "--terminate Ubuntu",
+            "--manage Ubuntu --set-sparse true",
+            "--terminate Ubuntu",
+            "--manage Ubuntu --set-sparse false --allow-unsafe",
+            "--terminate Ubuntu",
+            "--manage Ubuntu --resize 256GB",
+        ]
+    );
+}
