@@ -264,7 +264,8 @@ pub fn keep_awake(on: bool) {
 
 /// The per-user list of programs Windows starts; Task Manager shows it too.
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_NAME: &str = "DevPilot";
+/// Not "DevPilot": that entry belongs to the C# app, which can be installed as well.
+const RUN_NAME: &str = "DevPilot (Rust)";
 
 /// Whether Windows starts this copy of DevPilot. An entry for another folder does not count.
 pub fn starts_with_windows() -> bool {

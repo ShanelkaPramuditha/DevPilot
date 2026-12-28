@@ -82,7 +82,10 @@ impl App {
                     // Shown even when this version was skipped before.
                     Some(release) => {
                         app.show_banner(release);
-                        app.open_update();
+                        // A form that was opened meanwhile stays; the banner says the same.
+                        if app.dialog.is_none() {
+                            app.open_update();
+                        }
                     }
                     None => {
                         app.update = None;
@@ -148,7 +151,7 @@ impl UpdateDialog {
                         self.error = platform::open(&self.release.page).err().unwrap_or_default();
                     }
                     let text = if setup.is_some() { "Update Now" } else { "Download" };
-                    if widgets::primary_button(ui, text, app.busy.is_none()).clicked() {
+                    if widgets::primary_button(ui, text, !app.is_working()).clicked() {
                         if setup.is_some() {
                             self.start(app, ctx);
                         } else {

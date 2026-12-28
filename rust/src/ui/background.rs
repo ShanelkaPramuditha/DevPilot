@@ -68,7 +68,10 @@ impl App {
     /// Reacts to the window being minimized or closed, and remembers its size.
     pub(super) fn follow_window(&mut self, ctx: &egui::Context) {
         let window = ctx.input(|input| input.viewport().clone());
-        if self.tray.is_some() && self.settings.minimize_to_tray && window.minimized == Some(true) && !self.hidden {
+        // Only at the moment it is minimized: a window that is being opened again still says that it is.
+        let minimized = window.minimized == Some(true);
+        let just_minimized = minimized && !std::mem::replace(&mut self.minimized, minimized);
+        if self.tray.is_some() && self.settings.minimize_to_tray && just_minimized && !self.hidden {
             self.hide(ctx);
         }
         if window.close_requested() {
@@ -84,7 +87,7 @@ impl App {
             self.before_exit();
         }
 
-        if self.hidden || window.minimized == Some(true) {
+        if self.hidden || minimized {
             return;
         }
         if let Some(maximized) = window.maximized {
@@ -107,7 +110,7 @@ impl App {
         for command in [ViewportCommand::Visible(true), ViewportCommand::Minimized(false), ViewportCommand::Focus] {
             ctx.send_viewport_cmd(command);
         }
-        self.refresh(ctx);
+        self.refresh_after_change(ctx);
         ctx.request_repaint();
     }
 

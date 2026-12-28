@@ -298,7 +298,11 @@ impl KeyForm {
             comment: self.comment.trim().into(),
             passphrase: std::mem::take(&mut self.passphrase),
         };
-        if let Err(error) = key.check(&name, &self.repeated) {
+        let checked = key.check(&name, &self.repeated).and_then(|()| match &app.busy {
+            Some(busy) => Err(format!("DevPilot is still working: {busy} Please try again when it is done.")),
+            None => Ok(()),
+        });
+        if let Err(error) = checked {
             self.error = error;
             self.passphrase = key.passphrase;
             return Some(Dialog::NewKey(self));

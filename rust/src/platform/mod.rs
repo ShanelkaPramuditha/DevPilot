@@ -127,12 +127,22 @@ pub fn update_wsl() -> Result<Child, String> {
 /// Installs WSL without a distribution and waits for it. Windows asks for administrator rights.
 pub fn install_wsl() -> Result<(), String> {
     if program().exists() {
-        return run_elevated(&program(), "--install --no-distribution", true).map(drop);
+        return check_install(run_elevated(&program(), "--install --no-distribution", true)?);
     }
     // Older versions of Windows 10 have no wsl.exe; there, these two features are WSL.
-    let enable = |feature| format!("dism.exe /online /enable-feature /featurename:{feature} /all /norestart");
-    let features = ["Microsoft-Windows-Subsystem-Linux", "VirtualMachinePlatform"].map(enable).join(" && ");
-    run_elevated(&windows_folder().join(r"System32\cmd.exe"), &format!("/c {features} & pause"), true).map(drop)
+    let features = "/featurename:Microsoft-Windows-Subsystem-Linux /featurename:VirtualMachinePlatform";
+    let args = format!("/online /enable-feature {features} /all /norestart");
+    check_install(run_elevated(&windows_folder().join(r"System32\dism.exe"), &args, true)?)
+}
+
+/// Reads the exit code of a Windows installer: 3010 and 1641 mean that it worked, but needs a restart.
+pub fn check_install(code: u32) -> Result<(), String> {
+    match code {
+        0 | 1641 | 3010 => Ok(()),
+        // Windows writes its own error codes as hexadecimal numbers.
+        code if code > 0xFFFF => Err(format!("WSL was not installed (error 0x{code:08X}).")),
+        code => Err(format!("WSL was not installed (error {code}).")),
+    }
 }
 
 /// VS Code's command-line launcher, when it is installed.

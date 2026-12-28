@@ -311,3 +311,109 @@ fn settings_are_applied_at_once() {
     harness.get_by_label("Check Now").click();
     wait_for(&mut harness, "Updates are off");
 }
+
+#[test]
+fn shutting_down_does_not_start_the_distribution_again() {
+    let (mut harness, calls) = app(|args, stdin| match args {
+        ["--list", ..] => ok(LIST),
+        _ if stdin.contains("pgrep -x sshd") => ok("pm|apt-get\nsystemd|yes\nsshd|no\nsshrunning|no\n"),
+        _ => ok("dev\n"),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "Not set up");
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run_steps(3);
+    harness.get_by_role(TextInput).type_text("shutdown");
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    wait_for(&mut harness, "Shut down WSL?");
+    harness.get_by_label("Shut down").click();
+    wait(&mut harness, "the list after it", |_| {
+        let calls = calls.lock().unwrap();
+        let down = calls.iter().position(|call| call == "--shutdown");
+        down.is_some_and(|down| calls[down..].iter().any(|call| call.starts_with("--list")))
+    });
+    thread::sleep(Duration::from_millis(100));
+    harness.run_steps(3);
+    let calls = calls.lock().unwrap();
+    let down = calls.iter().position(|call| call == "--shutdown").unwrap();
+    assert!(!calls[down..].iter().any(|call| call.contains("--distribution")), "{calls:?}");
+}
+
+#[test]
+fn remote_access_leaves_docker_desktop_alone() {
+    const DOCKER: &str = "  NAME              STATE     VERSION\n\
+                          * docker-desktop    Running   2\n\
+                          \x20 Debian            Stopped   2\n";
+    let (mut harness, calls) = app(|args, stdin| match args {
+        ["--list", ..] => ok(DOCKER),
+        _ if stdin.contains("pgrep -x sshd") => ok("pm|apt-get\nsystemd|yes\nsshd|no\nsshrunning|no\n"),
+        _ => ok("dev\n"),
+    });
+    wait_for(&mut harness, "docker-desktop, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "Not set up");
+    let calls = calls.lock().unwrap();
+    assert!(calls.iter().any(|call| call.contains("--distribution Debian")), "{calls:?}");
+    assert!(!calls.iter().any(|call| call.contains("docker-desktop")), "{calls:?}");
+}
+
+#[test]
+fn of_two_hosts_with_one_name_the_clicked_one_is_deleted() {
+    let folder = std::env::temp_dir().join(format!("devpilot-same-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (config, settings) = (folder.join("config"), folder.join("settings.json"));
+    std::fs::write(&config, "Host web\n    User first\n\nHost web\n    User second\n").unwrap();
+    let preferences =
+        Preferences { ssh_config: Some(config.clone()), start_page: Some("SSH".into()), ..Default::default() };
+    preferences.save(Some(&settings)).unwrap();
+
+    let (wsl, _) = wsl(|_, _| ok(LIST));
+    let mut app = App::new(wsl, Some(settings), None);
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    wait_for(&mut harness, "web");
+    harness.get_all_by_label("web").last().unwrap().click();
+    harness.run_steps(2);
+    harness.get_by_label("Delete...").click();
+    wait_for(&mut harness, "Delete web from the SSH config?");
+    harness.get_by_label("Delete Host").click();
+    wait_for(&mut harness, "Deleted web.");
+
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(text, "Host web\n    User first\n");
+}
+
+#[test]
+fn a_key_form_stays_open_while_something_else_runs() {
+    let (mut harness, _) = app(|args, _| {
+        if args[0] == "--terminate" {
+            thread::sleep(Duration::from_secs(3));
+        }
+        ok(LIST)
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num7);
+    wait_for(&mut harness, "Generate Key...");
+    harness.get_by_label("Generate Key...").click();
+    wait_for(&mut harness, "Generate an SSH key");
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(3);
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run_steps(3);
+    harness.get_by_role(TextInput).type_text("stopubuntu");
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    wait_for(&mut harness, "Stopping Ubuntu...");
+    harness.get_by_label("Generate Key...").click();
+    wait_for(&mut harness, "Generate an SSH key");
+    harness.get_by_role_and_label(TextInput, "File name").focus();
+    harness.run_steps(2);
+    harness.get_by_role_and_label(TextInput, "File name").type_text("-devpilot-test-never-made");
+    harness.run_steps(2);
+    harness.get_by_label("Generate").click();
+    wait_for(&mut harness, "DevPilot is still working");
+}

@@ -41,10 +41,12 @@ pub fn run_powershell_elevated(script: &str) -> Result<(), String> {
     }
 }
 
+/// It ends with "exit 0", because PowerShell would otherwise pass on that the last program failed,
+/// such as netsh when there is nothing to delete. What matters is thrown.
 fn with_log(script: &str, log: &str) -> String {
     let log = log.replace('\'', "''");
     format!(
         "$ErrorActionPreference = 'Stop'\ntry {{\n{script}\n}} catch {{\n    $_.Exception.Message | Out-File \
-         -LiteralPath '{log}' -Encoding utf8\n    exit 1\n}}"
+         -LiteralPath '{log}' -Encoding utf8\n    exit 1\n}}\nexit 0"
     )
 }

@@ -27,6 +27,10 @@ impl RemotePage {
     pub fn needs_loading(&self) -> bool {
         self.access.is_none() && !self.loading
     }
+
+    pub fn is_working(&self) -> bool {
+        self.console.is_running()
+    }
 }
 
 /// Both sides: the distribution, and Windows in front of it.
@@ -90,10 +94,9 @@ impl App {
         if self.remote.loading || self.remote.console.is_running() {
             return;
         }
-        if !self.distros().iter().any(|d| Some(&d.name) == self.remote.distro.as_ref()) {
-            let distros = self.distros();
-            let first = distros.iter().find(|d| d.is_default).or(distros.first()).map(|d| d.name.clone());
-            self.remote.distro = first;
+        if !self.own_distros().any(|d| Some(&d.name) == self.remote.distro.as_ref()) {
+            let first = self.own_distros().find(|d| d.is_default).or(self.own_distros().next());
+            self.remote.distro = first.map(|d| d.name.clone());
             self.remote.access = None;
         }
         let Some(distro) = self.remote.distro.clone() else {
@@ -120,7 +123,7 @@ impl App {
     pub(super) fn remote_page(&mut self, ui: &mut Ui) {
         self.remote.console.show(ui);
 
-        if self.distros().is_empty() {
+        if self.own_distros().next().is_none() {
             return widgets::placeholder(ui, "Install a distribution first", "Choose one on the Available page.");
         }
 
@@ -163,7 +166,7 @@ impl App {
             ui.add_enabled_ui(!self.remote.console.is_running(), |ui| {
                 let shown = distro.clone().unwrap_or_default();
                 egui::ComboBox::from_id_salt("remote distro").width(180.0).selected_text(shown).show_ui(ui, |ui| {
-                    for choice in self.distros().iter().filter(|d| !d.name.starts_with("docker-desktop")) {
+                    for choice in self.own_distros() {
                         ui.selectable_value(&mut distro, Some(choice.name.clone()), &choice.name);
                     }
                 });

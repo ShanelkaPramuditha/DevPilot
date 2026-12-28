@@ -29,6 +29,10 @@ impl ToolsPage {
         self.rows.is_none() && !self.console.is_running()
     }
 
+    pub fn is_working(&self) -> bool {
+        self.console.is_running()
+    }
+
     /// The tools with a newer version.
     pub fn updates(&self) -> usize {
         let rows = self.rows.iter().flatten().flatten();
@@ -87,8 +91,7 @@ impl App {
             let name = |target: &Option<String>| target.clone().unwrap_or("Windows (winget)".into());
             ui.add_enabled_ui(!self.tools.console.is_running(), |ui| {
                 egui::ComboBox::from_id_salt("target").width(200.0).selected_text(name(&target)).show_ui(ui, |ui| {
-                    let distros = self.distros().iter().filter(|d| !d.name.starts_with("docker-desktop"));
-                    for choice in std::iter::once(None).chain(distros.map(|d| Some(d.name.clone()))) {
+                    for choice in std::iter::once(None).chain(self.own_distros().map(|d| Some(d.name.clone()))) {
                         let text = name(&choice);
                         ui.selectable_value(&mut target, choice, text);
                     }

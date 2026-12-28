@@ -22,7 +22,8 @@ pub struct SshPage {
     hosts: Option<Result<Vec<Host>, String>>,
     includes: Vec<String>,
     search: String,
-    selected: Option<String>,
+    /// Its position and names. Both, because names can repeat and positions move.
+    selected: Option<(usize, String)>,
 }
 
 impl SshPage {
@@ -114,8 +115,11 @@ impl App {
         let mut chosen = None;
         let mut add = false;
         let mut search = self.ssh.search.clone();
-        let is_selected = |host: &&Host| Some(&host.patterns) == self.ssh.selected.as_ref();
-        let selected = hosts.iter().find(is_selected).or(hosts.first());
+        let selected = self.ssh.selected.as_ref().and_then(|(block, names)| {
+            let mut same = hosts.iter().filter(|host| host.patterns == *names);
+            same.clone().find(|host| host.block == *block).or(same.next())
+        });
+        let selected = selected.or(hosts.first());
         ui.horizontal_wrapped(|ui| {
             for (action, text) in HostAction::ALL.into_iter().filter(|_| selected.is_some()) {
                 let enabled = selected.is_some_and(|host| action.can(host));
@@ -158,7 +162,7 @@ impl App {
                             }
                         });
                         if row.clicked() || row.secondary_clicked() {
-                            select = Some(host.patterns.clone());
+                            select = Some((host.block, host.patterns.clone()));
                         }
                         if row.double_clicked() && HostAction::Connect.can(host) {
                             chosen = Some((HostAction::Connect, host.clone()));

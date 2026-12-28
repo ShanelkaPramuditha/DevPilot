@@ -215,6 +215,7 @@ pub struct App {
     tray_hint_shown: bool,
     /// The window is only an icon in the notification area.
     hidden: bool,
+    minimized: bool,
     /// Turns watching for remote sessions on and off.
     keep_awake: Option<Sender<bool>>,
     /// Read from Windows when the Settings page needs them.
@@ -273,6 +274,7 @@ impl App {
             tray: None,
             tray_hint_shown: false,
             hidden: false,
+            minimized: false,
             keep_awake: None,
             starts_with_windows: None,
             install_kind: None,
@@ -346,7 +348,7 @@ impl App {
     }
 
     /// Runs one change to WSL at a time and hands over its result; an error is shown. Starting while
-    /// stopping has no good outcome, so nothing happens when something else is running.
+    /// stopping has no good outcome, so the user is asked to wait when something else is running.
     fn operate<T: Send + 'static>(
         &mut self,
         ctx: &egui::Context,
@@ -354,8 +356,9 @@ impl App {
         task: impl FnOnce(&Wsl) -> Result<T, String> + Send + 'static,
         done: impl FnOnce(&mut App, &egui::Context, T) + Send + 'static,
     ) {
-        if self.busy.is_some() {
-            return;
+        if let Some(running) = &self.busy {
+            let text = format!("DevPilot is still working on this:\n\n{running}\n\nPlease try again when it is done.");
+            return self.inform("One thing at a time", &text);
         }
 
         self.busy = Some(busy.into());
@@ -373,7 +376,7 @@ impl App {
                 if started.elapsed() >= LONG_TASK && !news.is_empty() {
                     app.notify(ctx, "DevPilot", news);
                 }
-                app.refresh(ctx);
+                app.refresh_after_change(ctx);
             }))
         });
     }
@@ -467,6 +470,25 @@ impl App {
 
     fn selected_distro(&self) -> Option<&Distro> {
         self.distros().iter().find(|d| Some(&d.name) == self.selected.as_ref())
+    }
+
+    /// Reads what may have changed. Remote Access and Dev Tools look inside a distribution, which would
+    /// start one that was just stopped, so they are only read when the user asks.
+    fn refresh_after_change(&mut self, ctx: &egui::Context) {
+        match self.page {
+            Page::Remote | Page::Tools => self.list(ctx),
+            _ => self.refresh(ctx),
+        }
+    }
+
+    /// Whether anything runs that must not be cut off.
+    fn is_working(&self) -> bool {
+        self.busy.is_some() || self.tools.is_working() || self.remote.is_working()
+    }
+
+    /// The distributions of the user. Docker Desktop's own are not meant to be changed.
+    fn own_distros(&self) -> impl Iterator<Item = &Distro> {
+        self.distros().iter().filter(|d| !d.name.starts_with("docker-desktop"))
     }
 
     /// Reads everything the current page shows.
