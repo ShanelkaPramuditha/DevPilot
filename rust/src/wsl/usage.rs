@@ -93,6 +93,8 @@ pub struct DistroUsage {
     /// Windows drive that holds the virtual disk, for example "C:", and its free space.
     pub host_drive: Option<String>,
     pub host_free: Option<u64>,
+    /// Why a running distribution could not be measured.
+    pub error: Option<String>,
 }
 
 impl DistroUsage {
@@ -165,26 +167,30 @@ impl Wsl {
         let distros = self.list()?;
         let vm_host = distros.iter().position(|d| d.running && d.version == 2);
 
-        let outputs: Vec<Option<String>> = thread::scope(|scope| {
+        // `None` for a stopped distribution.
+        let outputs: Vec<Option<Result<String, String>>> = thread::scope(|scope| {
             let tasks: Vec<_> = distros
                 .iter()
                 .enumerate()
                 .map(|(index, distro)| {
                     let vm = if Some(index) == vm_host { "vm" } else { "-" };
                     let details = if Some(distro.name.as_str()) == details_of { "details" } else { "-" };
-                    distro.running.then(|| scope.spawn(move || self.script(&distro.name, SCRIPT, &[vm, details]).ok()))
+                    distro.running.then(|| scope.spawn(move || self.script(&distro.name, SCRIPT, &[vm, details])))
                 })
                 .collect();
-            // A distribution may have stopped since it was listed; the others still count.
-            tasks.into_iter().map(|task| task?.join().ok().flatten()).collect()
+            let stopped = |_| Err("The measurement stopped unexpectedly.".into());
+            tasks.into_iter().map(|task| task.map(|task| task.join().unwrap_or_else(stopped))).collect()
         });
 
+        // One distribution can fail, for example because it was just stopped; the others still count.
         let mut snapshot = Snapshot { vm: None, rows: Vec::new(), details: None };
         for (distro, output) in distros.into_iter().zip(outputs) {
-            let output = output.unwrap_or_default();
-            if let Some(text) = section(&output, "vm") {
-                snapshot.vm = Some(parse_vm(text));
-            }
+            let (output, error) = match output {
+                Some(Ok(output)) => (output, None),
+                Some(Err(error)) => (String::new(), Some(error)),
+                None => (String::new(), None),
+            };
+            snapshot.vm = snapshot.vm.or_else(|| section(&output, "vm").map(parse_vm));
             if let (Some(processes), Some(ports)) = (section(&output, "processes"), section(&output, "ports")) {
                 snapshot.details = Some(Details {
                     distro: distro.name.clone(),
@@ -192,10 +198,30 @@ impl Wsl {
                     ports: parse_ports(ports),
                 });
             }
-            snapshot.rows.push(parse_distro(distro, &output));
+            snapshot.rows.push(DistroUsage { error, ..parse_distro(distro, &output) });
         }
 
+        if snapshot.vm.is_none() && vm_host.is_some() {
+            snapshot.vm = self.vm_from_another(&snapshot.rows)?;
+        }
         Ok(snapshot)
+    }
+
+    /// Reads the figures of the virtual machine through a distribution that did answer, after the
+    /// first one did not. `None` when the machine turns out to be off.
+    fn vm_from_another(&self, rows: &[DistroUsage]) -> Result<Option<VmUsage>, String> {
+        let other = rows.iter().find(|r| r.distro.running && r.distro.version == 2 && r.error.is_none());
+        if let Some(row) = other {
+            let output = self.script(&row.distro.name, SCRIPT, &["vm", "-"])?;
+            return Ok(section(&output, "vm").map(parse_vm));
+        }
+
+        // Every one failed: either they were all stopped meanwhile, or none can be measured.
+        if self.list()?.iter().any(|d| d.running && d.version == 2) {
+            let error = rows.iter().find_map(|r| r.error.as_deref()).unwrap_or("No distribution answered.");
+            return Err(format!("The running distributions could not be measured: {error}"));
+        }
+        Ok(None)
     }
 
     /// Asks Linux to drop its file cache, so the memory can go back to Windows.
@@ -260,6 +286,7 @@ fn parse_distro(distro: Distro, output: &str) -> DistroUsage {
         disk_available: df.get(2).copied().and_then(kilobytes),
         host_free: host.as_ref().map(|(_, free)| *free),
         host_drive: host.map(|(drive, _)| drive),
+        error: None,
         distro,
     }
 }

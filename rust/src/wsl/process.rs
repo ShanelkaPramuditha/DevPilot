@@ -11,12 +11,7 @@ use crate::platform;
 
 /// Path to wsl.exe. Other systems use a program called "wsl" from PATH, for development.
 pub fn program() -> PathBuf {
-    if cfg!(windows) {
-        let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        PathBuf::from(windows).join("System32").join("wsl.exe")
-    } else {
-        "wsl".into()
-    }
+    if cfg!(windows) { platform::windows_folder().join(r"System32\wsl.exe") } else { "wsl".into() }
 }
 
 pub struct SystemRunner;

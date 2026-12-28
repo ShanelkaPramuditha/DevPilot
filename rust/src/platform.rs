@@ -1,6 +1,7 @@
 //! What DevPilot needs from the operating system. Everything Windows-only is here; other systems
 //! get harmless stand-ins, so the tests and the interface also run on a developer's Linux PC.
 
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::Duration;
 
@@ -9,6 +10,12 @@ use std::time::Duration;
 pub struct Storage {
     pub location: Option<String>,
     pub disk_bytes: Option<u64>,
+}
+
+/// Programs that belong to Windows are started by their full path: with only a name, a file of
+/// that name next to DevPilot.exe would run instead.
+pub fn windows_folder() -> PathBuf {
+    std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()).into()
 }
 
 /// Downloads a text file.
@@ -41,7 +48,7 @@ mod windows {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_SHOWNORMAL};
 
-    use super::{Child, Command, Storage};
+    use super::{Child, Command, Storage, windows_folder};
     use crate::wsl::{names, program};
 
     const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
@@ -52,7 +59,7 @@ mod windows {
 
     /// Ends a program and the programs it started.
     pub fn kill_tree(child: &mut Child) {
-        let mut command = Command::new("taskkill.exe");
+        let mut command = Command::new(windows_folder().join(r"System32\taskkill.exe"));
         command.args(["/T", "/F", "/PID", &child.id().to_string()]);
         without_window(&mut command);
         let _ = command.output();
@@ -115,7 +122,7 @@ mod windows {
     pub fn install(distro: &str) -> Result<Child, String> {
         // cmd.exe would run what follows an "&" in a name.
         names::validate(distro)?;
-        let mut command = Command::new("cmd.exe");
+        let mut command = Command::new(windows_folder().join(r"System32\cmd.exe"));
         command.raw_arg(format!("/c {} --install -d {distro} || pause", program().display()));
         command.creation_flags(CREATE_NEW_CONSOLE).spawn().map_err(|error| error.to_string())
     }
@@ -124,7 +131,7 @@ mod windows {
     /// while the distribution starts.
     pub fn open_files(distro: &str) -> Result<Child, String> {
         let folder = format!(r"\\wsl.localhost\{distro}");
-        Command::new("explorer.exe").arg(folder).spawn().map_err(|error| error.to_string())
+        Command::new(windows_folder().join("explorer.exe")).arg(folder).spawn().map_err(|error| error.to_string())
     }
 
     /// Opens a web address in the browser.

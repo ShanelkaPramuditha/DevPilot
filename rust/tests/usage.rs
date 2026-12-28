@@ -129,6 +129,34 @@ fn a_distribution_that_stops_meanwhile_does_not_hide_the_others() {
 }
 
 #[test]
+fn another_distribution_answers_for_the_vm_when_the_first_cannot() {
+    let (wsl, _) = wsl(|args, _| {
+        if args.contains(&"--list") {
+            ok(LIST)
+        } else if args.contains(&"Ubuntu") {
+            failed("sh: not found")
+        } else if args.contains(&"vm") {
+            ok(&format!("{DISTRO}{VM}"))
+        } else {
+            ok(DISTRO)
+        }
+    });
+
+    let snapshot = wsl.usage(Some("Ubuntu")).unwrap();
+
+    assert_eq!(snapshot.vm.unwrap().cores, 8);
+    assert_eq!(snapshot.rows[0].error.as_deref(), Some("sh: not found"));
+    assert_eq!(snapshot.rows[1].processes, Some(42));
+}
+
+#[test]
+fn a_vm_that_cannot_be_measured_is_not_reported_as_off() {
+    let (wsl, _) = wsl(|args, _| if args.contains(&"--list") { ok(LIST) } else { failed("sh: not found") });
+    let error = wsl.usage(None).err().expect("nothing could be measured");
+    assert!(error.contains("sh: not found"), "{error}");
+}
+
+#[test]
 fn only_tcp_ports_reachable_at_localhost_open_in_a_browser() {
     for (protocol, port, address, expected) in [
         ("TCP", 3000, "0.0.0.0", true),

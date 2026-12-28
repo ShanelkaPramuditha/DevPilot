@@ -233,7 +233,12 @@ impl App {
                 ui.weak(format!("{name} is stopped. Start it to see its programs and ports."));
             }
             None => {
-                ui.weak("Measuring...");
+                let error =
+                    snapshot.rows.iter().find(|row| &row.distro.name == name).and_then(|row| row.error.as_ref());
+                match error {
+                    Some(error) => ui.label(format!("{name} could not be measured: {error}")),
+                    None => ui.weak("Measuring..."),
+                };
             }
             Some(details) => ui.columns(2, |columns| {
                 programs(&mut columns[0], details);
