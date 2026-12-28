@@ -376,9 +376,21 @@ public partial class MainWindow
 
     #region Actions
 
+    /// <summary>Asks first on Arch Linux, where installing one package can mean updating all of them.</summary>
+    private bool ConfirmSystemUpdate(string distro, string packageManager, string step) =>
+        packageManager != "pacman"
+        || MessageBox.Show(this,
+            $"{step} can also update all other packages in {distro}: Arch Linux does not support updating only some of them.\n\nContinue?",
+            "Update Packages", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+
     private async void RemoteSetUpSsh_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteDistro is not { } distro || _remoteStatus is not { } status)
+        {
+            return;
+        }
+
+        if (!ConfirmSystemUpdate(distro, status.PackageManager, "Setting up the SSH server"))
         {
             return;
         }
@@ -490,6 +502,11 @@ public partial class MainWindow
     private async void RemoteSetUpTailscale_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteDistro is not { } distro || _remoteStatus is not { } status)
+        {
+            return;
+        }
+
+        if (!status.TailscaleInstalled && !ConfirmSystemUpdate(distro, status.PackageManager, "Installing Tailscale"))
         {
             return;
         }
