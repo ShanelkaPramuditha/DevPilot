@@ -81,4 +81,10 @@ public class WslSettingsTests
         Assert.Equal("0", WslSettings.NormalizeSize(input));
         Assert.Equal("0", WslSettings.ResolveSize(input, saved: input));
     }
+
+    [Theory]
+    [InlineData("memory=\"8GB\"")]
+    [InlineData("memory = \"8GB\" # laptop")]
+    public void ParseWslMemory_ReadsQuotedSizes(string line) =>
+        Assert.Equal(8L << 30, SystemInfo.ParseWslMemory(["[wsl2]", line]));
 }

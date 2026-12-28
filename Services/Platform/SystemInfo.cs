@@ -75,8 +75,8 @@ public static partial class SystemInfo
             var match = MemorySetting().Match(line);
             if (section.Equals("wsl2", StringComparison.OrdinalIgnoreCase) && match.Success)
             {
-                double amount = double.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-                long multiplier = match.Groups[2].Value.ToUpperInvariant() switch
+                double amount = double.Parse(match.Groups["amount"].Value, System.Globalization.CultureInfo.InvariantCulture);
+                long multiplier = match.Groups["unit"].Value.ToUpperInvariant() switch
                 {
                     // WSL reads a size without a unit as bytes.
                     "" or "B" => 1,
@@ -92,7 +92,7 @@ public static partial class SystemInfo
         return null;
     }
 
-    [GeneratedRegex(@"^memory\s*=\s*([\d.]+)\s*([KMGT]?B?)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^memory\s*=\s*(?<quote>""?)(?<amount>[\d.]+)\s*(?<unit>[KMGT]?B?)\k<quote>$", RegexOptions.IgnoreCase)]
     private static partial Regex MemorySetting();
 
     [StructLayout(LayoutKind.Sequential)]
