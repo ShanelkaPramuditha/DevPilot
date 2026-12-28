@@ -1,10 +1,28 @@
 # Agent skills
 
-Skills for Claude Code, loaded automatically when it is opened in this repository. They are unmodified
-copies of upstream skills (both MIT, see [licenses](licenses)), chosen to fit a WPF/.NET app; only the
-Codex-specific `agents/` metadata was left out.
+Skills for Claude Code, loaded automatically when it is opened in this repository.
 
-## From [mattpocock/skills](https://github.com/mattpocock/skills)
+## Master skills: start here
+
+Written for DevPilot. Each runs a whole task by using the skills further down in the right order, and
+stops for your approval at the important points. You start them by typing the command.
+
+| Command | Takes you from | Uses |
+|---|---|---|
+| `/build-feature <idea or issue>` | An idea to reviewed code | `grill-with-docs`, `to-spec`, `to-tickets`, `implement`, `tdd` |
+| `/fix-bug <symptom or issue>` | A bug report to a tested fix | `diagnosing-bugs`, `dotnet-testability`, `dotnet-pinvoke` |
+| `/improve-code [area]` | Messy code to a cleaner design with the same behaviour | `improve-codebase-architecture`, `codebase-design`, `csharp-refactoring` |
+| `/ship-release [version]` | `main` to a published release | [RELEASING.md](../../RELEASING.md) |
+
+Their shared rules are in [docs/agents/workflow.md](../../docs/agents/workflow.md). For incoming issues, use `/triage`.
+
+## Individual skills
+
+Use these on their own when you want a single step. They are unmodified copies of upstream skills (both
+MIT, see [licenses](licenses)), chosen to fit a WPF/.NET app; only the Codex-specific `agents/` metadata was
+left out.
+
+### From [mattpocock/skills](https://github.com/mattpocock/skills)
 
 Commit `558baad362af1352fb24c7998d758ba15ed8d581`.
 
@@ -26,7 +44,7 @@ Commit `558baad362af1352fb24c7998d758ba15ed8d581`.
 
 `tdd` and `implement` mention a `code-review` skill: that is Claude Code's built-in one.
 
-## From [dotnet/skills](https://github.com/dotnet/skills)
+### From [dotnet/skills](https://github.com/dotnet/skills)
 
 Commit `33c0c744b09ba5c8c0f73b0ec12cbedbc8806412`.
 
@@ -40,4 +58,4 @@ These mention other skills from the same repository that are not installed here.
 
 ## Updating
 
-Copy the skill's folder from the upstream repository over the one here, review the diff, and update the commit above.
+For an individual skill, copy its folder from the upstream repository over the one here, review the diff, and update the commit above.
