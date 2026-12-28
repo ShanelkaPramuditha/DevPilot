@@ -282,28 +282,34 @@ public partial class SettingsWindow : Window
             string? value = editor.Get();
             var doc = editor.IsGlobal ? _globalDoc : _distroDoc;
 
-            // Only what the user changed is checked, not what the file already said.
-            if (value == doc.Get(definition.Section, definition.Key))
-            {
-                continue;
-            }
+            // An invalid value that was already in the file is kept and is not the user's mistake.
+            string? saved = doc.Get(definition.Section, definition.Key);
+            bool changed = value != saved;
 
             if (!string.IsNullOrWhiteSpace(value))
             {
                 switch (definition.Kind)
                 {
                     case SettingKind.Size:
-                        string? size = WslSettings.ResolveSize(value, doc.Get(definition.Section, definition.Key));
+                        string? size = WslSettings.ResolveSize(value, saved);
                         if (size is null)
                         {
-                            problems.Add($"{definition.Label}: enter a size such as 4GB or 512MB.");
+                            if (changed)
+                            {
+                                problems.Add($"{definition.Label}: enter a size such as 4GB or 512MB.");
+                            }
+
                             continue;
                         }
 
                         value = size;
                         break;
                     case SettingKind.Number when !int.TryParse(value, out int number) || number < 0:
-                        problems.Add($"{definition.Label}: enter a whole number.");
+                        if (changed)
+                        {
+                            problems.Add($"{definition.Label}: enter a whole number.");
+                        }
+
                         continue;
                 }
             }
