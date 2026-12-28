@@ -60,11 +60,22 @@ public sealed partial class IniDocument
         if (index >= 0)
         {
             var old = SplitKeyValue(_lines[index])!.Value;
-            if (old.Value != value.Trim())
+            var changed = SplitKeyValue(line)!.Value;
+            if (old.Value == value.Trim())
+            {
+                return;
+            }
+
+            if (changed.Quoted || changed.Comment.Length > 0 || value.Contains('"', StringComparison.Ordinal))
+            {
+                // The new value brings its own quotes or comment.
+                _lines[index] = line;
+            }
+            else
             {
                 string quote = old.Quoted ? "\"" : "";
                 string comment = old.Comment.Length > 0 ? $" {old.Comment}" : "";
-                _lines[index] = $"{key}={quote}{value.Trim()}{quote}{comment}";
+                _lines[index] = $"{key}={quote}{changed.Value}{quote}{comment}";
             }
 
             return;

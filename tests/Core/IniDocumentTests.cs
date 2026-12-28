@@ -104,4 +104,30 @@ public class IniDocumentTests
 
         Assert.Equal($"[wsl2]\n{expected}\n", doc.ToString());
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("[boot]\ncommand=old # jobs\n")]
+    [InlineData("[boot]\ncommand=\"old\"\n")]
+    public void Set_ValueWithItsOwnComment_IsStableWhenRepeated(string text)
+    {
+        var doc = IniDocument.Parse(text);
+
+        doc.Set("boot", "command", "service cron start # jobs");
+        doc.Set("boot", "command", "service cron start # jobs");
+
+        Assert.Equal("[boot]\ncommand=service cron start # jobs\n", doc.ToString());
+    }
+
+    [Theory]
+    [InlineData("sh -c \"service cron start\"")]
+    [InlineData("\"service cron start\"")]
+    public void Set_ValueWithQuotes_IsNotQuotedAgain(string value)
+    {
+        var doc = IniDocument.Parse("[boot]\ncommand=\"old\"\n");
+
+        doc.Set("boot", "command", value);
+
+        Assert.Equal($"[boot]\ncommand={value}\n", doc.ToString());
+    }
 }
