@@ -349,9 +349,10 @@ public partial class MainWindow
         string temp = Path.Combine(Path.GetTempPath(), $"devpilot-clone-{Guid.NewGuid():N}.{(asVhd ? "vhdx" : "tar")}");
 
         // The copy is written twice (temporary file, then the new distribution).
-        if (distro.DiskBytes is { } size && new DriveInfo(Path.GetPathRoot(temp)!).AvailableFreeSpace < size * 2)
+        if (distro.DiskBytes is { } size
+            && CloneSpace.FindShortage(Path.GetPathRoot(temp)!, Path.GetPathRoot(location)!, size, CloneSpace.FreeSpace) is { } shortage)
         {
-            ShowError($"Not enough free disk space to clone {distro.Name}: about {Format.Size(size * 2)} is needed.");
+            ShowError($"Not enough free disk space to clone {distro.Name}: about {Format.Size(shortage.Needed)} is needed on {shortage.Drive}");
             return;
         }
 
