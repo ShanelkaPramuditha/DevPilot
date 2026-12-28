@@ -71,7 +71,7 @@ public partial class MainWindow
     /// </summary>
     private async Task CheckRemoteSessionsAsync()
     {
-        if (_checkingRemoteSessions || !_wslInstalled)
+        if (_checkingRemoteSessions || (IsLoaded && !_wslInstalled))
         {
             return;
         }
@@ -79,6 +79,12 @@ public partial class MainWindow
         _checkingRemoteSessions = true;
         try
         {
+            // Started in the notification area, the window has not loaded and looked for WSL yet.
+            if (!_wslInstalled && !await WslService.IsInstalledAsync())
+            {
+                return;
+            }
+
             var running = (await WslService.GetInstalledAsync())
                 .Where(d => d.IsRunning && !d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
                 .ToList();
