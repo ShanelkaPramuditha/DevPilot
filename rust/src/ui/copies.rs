@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Align, Layout, TextEdit, Ui};
+use eframe::egui::{self, TextEdit, Ui};
 
 use super::{App, Dialog, theme, widgets};
 use crate::platform::{self, FileType, Pick};
@@ -131,7 +131,7 @@ impl App {
 }
 
 /// A dialog with some fields. Returns true for the main button and false when it is closed.
-fn form(ctx: &egui::Context, title: &str, button: &str, error: &str, add: impl FnOnce(&mut Ui)) -> Option<bool> {
+pub fn form(ctx: &egui::Context, title: &str, button: &str, error: &str, add: impl FnOnce(&mut Ui)) -> Option<bool> {
     let modal = egui::Modal::new(egui::Id::unique("form")).show(ctx, |ui| {
         ui.set_width(480.0);
         ui.label(egui::RichText::new(title).font(theme::semibold(18.0)));
@@ -140,7 +140,7 @@ fn form(ctx: &egui::Context, title: &str, button: &str, error: &str, add: impl F
             ui.colored_label(theme::palette(ui).critical, error);
         }
         ui.add_space(8.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        widgets::right_aligned(ui, |ui| {
             let cancel = ui.button("Cancel").clicked();
             let accept = widgets::primary_button(ui, button, true).clicked();
             accept.then_some(true).or(cancel.then_some(false))
@@ -160,7 +160,7 @@ pub fn field(ui: &mut Ui, label: &str, text: &mut String) -> egui::Response {
 /// A text box for a path. Returns true when "Browse..." is clicked.
 pub fn browse_field(ui: &mut Ui, label: &str, text: &mut String) -> bool {
     let label = ui.label(label);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    widgets::right_aligned(ui, |ui| {
         let clicked = ui.button("Browse...").clicked();
         ui.add(TextEdit::singleline(text).desired_width(f32::INFINITY)).labelled_by(label.id);
         clicked

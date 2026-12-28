@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use eframe::egui::{self, Align, Layout, RichText, ScrollArea, Ui};
+use eframe::egui::{self, RichText, ScrollArea, Ui};
 
 use super::copies::{browse_field, field};
 use super::{App, Dialog, theme, widgets};
@@ -77,7 +77,7 @@ impl MountsDialog {
                     self.buttons(ui, app, ctx);
                 }
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.button("Close").clicked()).inner
+            widgets::right_aligned(ui, |ui| ui.button("Close").clicked()).inner
         });
         if modal.inner || modal.should_close() { None } else { Some(Dialog::Mounts(self)) }
     }

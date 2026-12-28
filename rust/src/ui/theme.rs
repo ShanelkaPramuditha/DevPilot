@@ -1,8 +1,12 @@
 //! Colours and fonts. The colours are those of the C# app's `ThemeManager`.
 
+use std::path::PathBuf;
+
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Theme, Visuals,
 };
+
+use crate::platform;
 
 /// The app's own colours, for one theme.
 pub struct Palette {
@@ -80,6 +84,23 @@ pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
 }
 
+/// Windows' own icons.
+const ICONS: &str = "segmdl2.ttf";
+
+pub fn icon(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("icons".into()))
+}
+
+/// Whether the icon font is there; other systems do not have it.
+pub fn has_icons() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| font_file(ICONS).exists())
+}
+
+fn font_file(name: &str) -> PathBuf {
+    platform::windows_folder().join("Fonts").join(name)
+}
+
 /// Sets up fonts and both themes; egui picks one, following Windows when asked to.
 pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
@@ -102,12 +123,13 @@ pub fn install(ctx: &egui::Context) {
 fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let fallback = fonts.families[&FontFamily::Proportional].clone();
-    let windows = std::env::var("SystemRoot").unwrap_or_default();
-    for (family, file) in
-        [(FontFamily::Proportional, "segoeui.ttf"), (FontFamily::Name("semibold".into()), "seguisb.ttf")]
-    {
+    for (family, file) in [
+        (FontFamily::Proportional, "segoeui.ttf"),
+        (FontFamily::Name("semibold".into()), "seguisb.ttf"),
+        (FontFamily::Name("icons".into()), ICONS),
+    ] {
         let mut names = fallback.clone();
-        if let Ok(data) = std::fs::read(format!(r"{windows}\Fonts\{file}")) {
+        if let Ok(data) = std::fs::read(font_file(file)) {
             fonts.font_data.insert(file.into(), FontData::from_owned(data).into());
             names.insert(0, file.into());
         }

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use devpilot::preferences::Preferences;
 use devpilot::ui::App;
 use eframe::egui::accesskit::Role::TextInput;
 use eframe::egui::{Key, Modifiers, vec2};
@@ -207,4 +208,106 @@ fn settings_are_saved_in_the_distribution() {
     let expected = "set -- '[boot]\nsystemd=true\ncommand=service cron start\n'";
     assert!(saved.lock().unwrap().iter().any(|script| script.starts_with(expected)), "{saved:?}");
     assert!(harness.query_by_label("Startup command").is_none());
+}
+
+const TOOLS: &str = "pm|apt-get\nos|Ubuntu 26.04 LTS\nsystemd|yes\ntool|git|/usr/bin/git|git version 2.53.0\n";
+
+#[test]
+fn a_tool_is_installed_in_a_distribution() {
+    let (mut harness, calls) = app(|args, stdin| match args {
+        ["--list", ..] => ok(LIST),
+        _ if stdin.contains("apt-get install -y gh") => ok("Setting up gh...\nDone.\n"),
+        _ if stdin.contains("os-release") => ok(TOOLS),
+        _ => ok("dev\n"),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
+    wait_for(&mut harness, "The installed tools could not be read");
+    harness.get_by_value("Windows (winget)").click();
+    wait_for(&mut harness, "Debian");
+    harness.get_by_label("Ubuntu").click();
+
+    wait_for(&mut harness, "Git, installed");
+    harness.get_by_label("GitHub CLI, not installed").click();
+    harness.run_steps(2);
+    harness.get_by_label("Install").click();
+    wait_for(&mut harness, "GitHub CLI was installed on Ubuntu.");
+    wait_for(&mut harness, "Setting up gh...");
+    assert!(called(&calls, "--distribution Ubuntu --user root --exec sh -s -- dev"));
+
+    // Docker Engine is easily the wrong choice, so it asks first.
+    harness.get_by_label("Hide").click();
+    wait_for(&mut harness, "Docker, not installed");
+    harness.get_by_label("Docker, not installed").click();
+    harness.run_steps(2);
+    harness.get_by_label("Install").click();
+    wait_for(&mut harness, "Install Docker Engine in Ubuntu?");
+}
+
+#[test]
+fn a_host_is_added_to_the_chosen_ssh_config() {
+    let folder = std::env::temp_dir().join(format!("devpilot-ui-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (config, settings) = (folder.join("config"), folder.join("settings.json"));
+    std::fs::write(&config, "Host web\n    HostName 10.0.0.1\n").unwrap();
+    let preferences =
+        Preferences { ssh_config: Some(config.clone()), start_page: Some("SSH".into()), ..Default::default() };
+    preferences.save(Some(&settings)).unwrap();
+
+    let (wsl, _) = wsl(|_, _| ok(LIST));
+    let mut app = App::new(wsl, Some(settings), None);
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    wait_for(&mut harness, "web");
+    harness.get_by_label("Add Host...").click();
+    wait_for(&mut harness, "Address (HostName)");
+    let fill = |harness: &mut Harness, label: &str, text: &str| {
+        harness.get_by_role_and_label(TextInput, label).focus();
+        harness.run_steps(2);
+        harness.get_by_role_and_label(TextInput, label).type_text(text);
+        harness.run_steps(2);
+    };
+    fill(&mut harness, "Host", "web");
+    fill(&mut harness, "Address (HostName)", "10.0.0.2");
+    harness.get_by_label("Save").click();
+    wait_for(&mut harness, "Another host is already called");
+    fill(&mut harness, "Host", "2");
+    harness.get_by_label("Save").click();
+    wait_for(&mut harness, "Added web2.");
+
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(text, "Host web\n    HostName 10.0.0.1\n\nHost web2\n    HostName 10.0.0.2\n");
+}
+
+#[test]
+fn remote_access_says_what_is_missing() {
+    let (mut harness, calls) = app(|args, stdin| match args {
+        ["--list", ..] => ok(LIST),
+        _ if stdin.contains("pgrep -x sshd") => ok("pm|apt-get\nsystemd|yes\nsshd|no\nsshrunning|no\n"),
+        _ if stdin.contains("openssh-server") => ok("SSH server is listening on port 2022.\n"),
+        _ => ok("dev\n"),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "1. SSH server in the distribution");
+    wait_for(&mut harness, "Not set up");
+    harness.get_by_label("Set Up SSH Server").click();
+    wait_for(&mut harness, "The SSH server in Ubuntu is running on port 2022.");
+    assert!(called(&calls, "--distribution Ubuntu --user root --exec sh -s --"));
+}
+
+#[test]
+fn settings_are_applied_at_once() {
+    let (mut harness, _) = app(|_, _| ok(LIST));
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    wait_for(&mut harness, "Show the sidebar as icons only");
+    wait_for(&mut harness, "1 of 2 running");
+    harness.get_by_label("Show the sidebar as icons only").click();
+    wait(&mut harness, "a narrow sidebar", |h| h.query_all_by_value("WSL").next().is_none());
+
+    harness.get_by_label("Check Now").scroll_to_me();
+    harness.run_steps(5);
+    harness.get_by_label("Check Now").click();
+    wait_for(&mut harness, "Updates are off");
 }

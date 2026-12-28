@@ -8,40 +8,30 @@ pub mod names;
 mod process;
 pub mod settings;
 pub mod usage;
+pub mod version;
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::Duration;
 
-pub use process::{SystemRunner, decode, program};
+pub use crate::process::{Output, decode};
+pub use process::{SystemRunner, program};
 
 use crate::platform;
 
-/// What a finished wsl.exe run returned.
-pub struct Output {
-    pub code: Option<i32>,
-    pub stdout: String,
-    pub stderr: String,
-}
-
-impl Output {
-    fn succeeded(&self) -> bool {
-        self.code == Some(0)
+/// What wsl.exe wrote, or its own words when it failed.
+fn check(output: Output) -> Result<String, String> {
+    if output.succeeded() {
+        return Ok(output.stdout);
     }
 
-    /// The program's own words when it failed.
-    fn check(self) -> Result<String, String> {
-        if self.succeeded() {
-            return Ok(self.stdout);
-        }
-
-        let message = format!("{}\n{}", self.stdout.trim(), self.stderr.trim());
-        Err(match (message.trim(), self.code) {
-            ("", Some(code)) => format!("wsl.exe exited with code {code}."),
-            ("", None) => "wsl.exe was stopped.".into(),
-            (text, _) => text.into(),
-        })
-    }
+    let message = format!("{}\n{}", output.stdout.trim(), output.stderr.trim());
+    Err(match (message.trim(), output.code) {
+        ("", Some(code)) => format!("wsl.exe exited with code {code}."),
+        ("", None) => "wsl.exe was stopped.".into(),
+        (text, _) => text.into(),
+    })
 }
 
 /// Asks a program that was left running for its exit code; `None` while it still runs.
@@ -51,6 +41,15 @@ pub type Background = Box<dyn FnMut() -> Option<i32> + Send>;
 pub trait Runner: Send + Sync {
     /// Runs wsl.exe hidden and waits for it. Without a timeout it waits as long as it takes.
     fn run(&self, args: &[&str], stdin: Option<&str>, timeout: Option<Duration>) -> Result<Output, String>;
+
+    /// Runs wsl.exe hidden and hands over its output line by line, until `cancel` is set.
+    fn stream(
+        &self,
+        args: &[&str],
+        stdin: &str,
+        on_line: &(dyn Fn(String) + Sync),
+        cancel: &AtomicBool,
+    ) -> Result<i32, String>;
 
     /// Starts wsl.exe hidden and leaves it running.
     fn start(&self, args: &[&str]) -> Result<Background, String>;
@@ -131,7 +130,7 @@ impl Wsl {
     /// Name and friendly name of the distributions WSL offers to install.
     pub fn online(&self) -> Result<Vec<(String, String)>, String> {
         let timeout = Some(Duration::from_secs(60));
-        let text = self.runner.run(&["--list", "--online"], None, timeout)?.check()?;
+        let text = check(self.runner.run(&["--list", "--online"], None, timeout)?)?;
 
         // The table starts at the first line with columns separated by several spaces;
         // the introduction above it has none.
@@ -180,25 +179,41 @@ impl Wsl {
 
     /// Runs a shell script as root inside a distribution. It is sent on standard input, so it
     /// needs no quoting; the arguments become $1, $2...
-    fn script(&self, distro: &str, script: &str, args: &[&str]) -> Result<String, String> {
+    pub fn script(&self, distro: &str, script: &str, args: &[&str]) -> Result<String, String> {
         let mut all = vec!["--distribution", distro, "--user", "root", "--exec", "sh", "-s", "--"];
         all.extend(args);
         self.shell(&all, script)
     }
 
     /// Runs a shell script as the user the distribution logs in as.
-    fn user_script(&self, distro: &str, script: &str) -> Result<String, String> {
+    pub fn user_script(&self, distro: &str, script: &str) -> Result<String, String> {
         self.shell(&["--distribution", distro, "--exec", "sh", "-s"], script)
     }
 
     fn shell(&self, args: &[&str], script: &str) -> Result<String, String> {
         // Linux shells need LF line endings.
         let script = script.replace("\r\n", "\n");
-        self.runner.run(args, Some(&script), Some(Duration::from_secs(60)))?.check()
+        check(self.runner.run(args, Some(&script), Some(Duration::from_secs(60)))?)
+    }
+
+    /// Runs a shell script as root and hands over its output line by line. It can take long, so
+    /// only `cancel` ends it. Returns the exit code.
+    pub fn stream_script(
+        &self,
+        distro: &str,
+        script: &str,
+        args: &[&str],
+        on_line: &(dyn Fn(String) + Sync),
+        cancel: &AtomicBool,
+    ) -> Result<i32, String> {
+        let mut all = vec!["--distribution", distro, "--user", "root", "--exec", "sh", "-s", "--"];
+        all.extend(args);
+        // Read as a whole and without the pipe as input, so no command in it can swallow the rest.
+        self.runner.stream(&all, &format!("{{\n{script}\n}} </dev/null\n"), on_line, cancel)
     }
 
     fn command(&self, args: &[&str]) -> Result<(), String> {
-        self.runner.run(args, None, None)?.check().map(drop)
+        check(self.runner.run(args, None, None)?).map(drop)
     }
 }
 

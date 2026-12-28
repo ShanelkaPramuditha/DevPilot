@@ -9,8 +9,16 @@ use super::theme;
 
 const ROW_HEIGHT: f32 = 38.0;
 
-/// A page in the sidebar, with an optional count.
-pub fn nav_item(ui: &mut Ui, text: &str, badge: &str, selected: bool) -> Response {
+/// A row that starts at the right edge. Only as high as a button: the layout alone would take all
+/// of the free height.
+pub fn right_aligned<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), add)
+}
+
+/// A page in the sidebar, or a command in the palette. The icon and the count can be empty;
+/// `narrow` leaves only the icon.
+pub fn nav_item(ui: &mut Ui, icon: &str, text: &str, badge: &str, selected: bool, narrow: bool) -> Response {
     let colors = theme::palette(ui);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     response.widget_info(|| WidgetInfo::selected(accesskit_role(), true, selected, text));
@@ -21,7 +29,19 @@ pub fn nav_item(ui: &mut Ui, text: &str, badge: &str, selected: bool) -> Respons
     }
 
     let painter = ui.painter();
-    let left = rect.left_center() + vec2(14.0, 0.0);
+    let icon = if theme::has_icons() { icon } else { "" };
+    let mut left = rect.left_center() + vec2(14.0, 0.0);
+    if narrow {
+        // Without the icon font, the first letters have to do.
+        let (text, font) =
+            if icon.is_empty() { (&text[..2], FontId::proportional(14.0)) } else { (icon, theme::icon(16.0)) };
+        painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, font, colors.text);
+        return response;
+    }
+    if !icon.is_empty() {
+        painter.text(left, egui::Align2::LEFT_CENTER, icon, theme::icon(15.0), colors.secondary);
+        left.x += 26.0;
+    }
     painter.text(left, egui::Align2::LEFT_CENTER, text, FontId::proportional(14.0), colors.text);
     let right = rect.right_center() - vec2(10.0, 0.0);
     painter.text(right, egui::Align2::RIGHT_CENTER, badge, FontId::proportional(12.0), colors.muted);

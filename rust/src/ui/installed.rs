@@ -16,11 +16,14 @@ impl App {
         match &self.installed {
             Installed::Loading => return widgets::placeholder(ui, "Looking for distributions...", ""),
             Installed::NoWsl => {
-                return widgets::placeholder(
-                    ui,
-                    "WSL is not installed",
-                    "Run \"wsl --install\" in PowerShell as administrator, restart your PC, and click Refresh.",
-                );
+                let text = "Windows can install it for you. You choose a Linux distribution afterwards.";
+                widgets::placeholder(ui, "WSL is not installed", text);
+                let idle = self.busy.is_none();
+                let install = ui.vertical_centered(|ui| widgets::primary_button(ui, "Install WSL...", idle).clicked());
+                if install.inner {
+                    self.request(&ui.ctx().clone(), Action::InstallWsl);
+                }
+                return;
             }
             Installed::Failed(error) => return widgets::placeholder(ui, "The distributions could not be read", error),
             Installed::Ready(list) if list.is_empty() => {
@@ -166,7 +169,11 @@ impl App {
     }
 
     pub(super) fn dialog_open(&self) -> bool {
-        self.dialog.is_some() || self.question.is_some() || self.error.is_some() || self.palette.is_some()
+        self.dialog.is_some()
+            || self.question.is_some()
+            || self.error.is_some()
+            || self.notice.is_some()
+            || self.palette.is_some()
     }
 }
 

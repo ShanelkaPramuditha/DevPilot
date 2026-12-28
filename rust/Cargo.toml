@@ -7,9 +7,11 @@ description = "Manage WSL distributions on Windows (lightweight Rust version, in
 publish = false
 
 [dependencies]
+base64 = "0.23"
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
 regex-lite = "0.1"
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11.3"
 
 # Windows has its own TLS and certificate store, which keeps the program small.
 [target.'cfg(windows)'.dependencies]
@@ -18,9 +20,16 @@ rfd = { version = "0.17", default-features = false }
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 windows-registry = "0.6"
 windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

@@ -3,12 +3,20 @@
 
 mod actions;
 mod available;
+mod background;
+mod console;
 mod copies;
 mod installed;
+mod keys;
 mod mounts;
+mod options;
 mod palette;
+mod remote;
 mod settings;
+mod ssh;
 mod theme;
+mod tools;
+mod update;
 mod usage;
 mod widgets;
 
@@ -16,11 +24,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
+use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, RichText, ThemePreference, Ui};
+use eframe::egui::{self, Align, Key, KeyboardShortcut, Label, Layout, Modifiers, RichText, Ui};
 
-use crate::platform::{self, Pick};
-use crate::preferences;
+use crate::platform::{self, InstallKind, Pick, Tray, TrayEvent};
+use crate::preferences::Preferences;
+use crate::updates::Release;
 use crate::wsl::catalog::Entry;
 use crate::wsl::usage::Snapshot;
 use crate::wsl::{Distro, Wsl};
@@ -33,16 +43,36 @@ enum Page {
     Installed,
     Available,
     Usage,
+    Remote,
+    Tools,
+    Ssh,
+    Keys,
+    Settings,
 }
 
 impl Page {
-    const ALL: [Page; 3] = [Page::Installed, Page::Available, Page::Usage];
+    /// In the order of the sidebar.
+    const ALL: [Page; 8] = [
+        Page::Installed,
+        Page::Available,
+        Page::Usage,
+        Page::Remote,
+        Page::Tools,
+        Page::Ssh,
+        Page::Keys,
+        Page::Settings,
+    ];
 
     fn title(self) -> &'static str {
         match self {
             Page::Installed => "Installed",
             Page::Available => "Available",
             Page::Usage => "Usage",
+            Page::Remote => "Remote Access",
+            Page::Tools => "Dev Tools",
+            Page::Ssh => "SSH",
+            Page::Keys => "SSH Keys",
+            Page::Settings => "Settings",
         }
     }
 
@@ -53,17 +83,58 @@ impl Page {
             }
             Page::Available => "Distributions you can install.",
             Page::Usage => "Live CPU, memory, disk and ports of the running distributions.",
+            Page::Remote => "Reach a distribution from other computers, on your network or from anywhere.",
+            Page::Tools => "Install, update and remove developer tools on Windows or inside a distribution.",
+            Page::Ssh => "Hosts in your SSH config. Right-click one for every action; double-click it to connect.",
+            Page::Keys => "Your SSH key pairs. Double-click one to copy its public key.",
+            Page::Settings => "How DevPilot starts, looks, tells you about things and updates.",
         }
     }
 
+    /// The title of the group that starts with this page.
+    fn group(self) -> Option<&'static str> {
+        match self {
+            Page::Installed => Some("WSL"),
+            Page::Tools => Some("Tools"),
+            Page::Settings => Some("DevPilot"),
+            _ => None,
+        }
+    }
+
+    /// Its picture in Windows' own icon font.
+    fn icon(self) -> &'static str {
+        match self {
+            Page::Installed => "\u{E756}",
+            Page::Available => "\u{E896}",
+            Page::Usage => "\u{E9D9}",
+            Page::Remote => "\u{E774}",
+            Page::Tools => "\u{E90F}",
+            Page::Ssh => "\u{E8D7}",
+            Page::Keys => "\u{E192}",
+            Page::Settings => "\u{E9E9}",
+        }
+    }
+
+    /// The key that opens it, together with Ctrl.
     fn key(self) -> Key {
         match self {
             Page::Installed => Key::Num1,
             Page::Available => Key::Num2,
             Page::Usage => Key::Num3,
+            Page::Remote => Key::Num4,
+            Page::Tools => Key::Num5,
+            Page::Ssh => Key::Num6,
+            Page::Keys => Key::Num7,
+            Page::Settings => Key::Comma,
         }
     }
 }
+
+/// Below this width of the window, the sidebar only has room for icons.
+const NARROW_WINDOW: f32 = 960.0;
+
+/// Work that took longer than this is worth a notification.
+const LONG_TASK: Duration = Duration::from_secs(10);
 
 type Then = Box<dyn FnOnce(&mut App, &egui::Context) + Send>;
 
@@ -78,6 +149,7 @@ enum Message {
     Then(Then),
     /// Something outside DevPilot may have changed the distributions.
     Changed,
+    Tray(TrayEvent),
 }
 
 /// The distributions as last read.
@@ -102,13 +174,17 @@ enum Dialog {
     Import(copies::ImportForm),
     Mounts(mounts::MountsDialog),
     Settings(Box<settings::SettingsDialog>),
+    SshHost(Box<ssh::HostForm>),
+    NewKey(Box<keys::KeyForm>),
+    Update(Box<update::UpdateDialog>),
 }
 
 pub struct App {
     wsl: Arc<Wsl>,
     sender: Sender<Message>,
     receiver: Receiver<Message>,
-    preferences: Option<PathBuf>,
+    settings: Preferences,
+    settings_path: Option<PathBuf>,
     /// The .wslconfig file.
     shared_config: Option<PathBuf>,
     ready: bool,
@@ -128,25 +204,49 @@ pub struct App {
     chosen_entry: Option<String>,
 
     usage: UsagePage,
+    remote: remote::RemotePage,
+    tools: tools::ToolsPage,
+    ssh: ssh::SshPage,
+    keys: keys::KeysPage,
+
+    tray: Option<Tray>,
+    tray_hint_shown: bool,
+    /// The window is only an icon in the notification area.
+    hidden: bool,
+    /// Turns watching for remote sessions on and off.
+    keep_awake: Option<Sender<bool>>,
+    /// Read from Windows when the Settings page needs them.
+    starts_with_windows: Option<bool>,
+    install_kind: Option<InstallKind>,
+    /// A newer DevPilot, and whether the banner says so.
+    update: Option<Release>,
+    banner: bool,
+    wsl_version: Option<String>,
+    /// A newer WSL.
+    wsl_update: Option<String>,
+
     palette: Option<CommandPalette>,
     dialog: Option<Dialog>,
     question: Option<Question>,
     error: Option<String>,
+    /// News that is not an error: a title and a text.
+    notice: Option<(String, String)>,
     /// What is running now; other actions wait until it is done.
     busy: Option<String>,
     status: String,
 }
 
 impl App {
-    /// `preferences` is the file the theme is kept in and `shared_config` the .wslconfig file;
+    /// `settings_path` is the file DevPilot's settings are kept in and `shared_config` the .wslconfig file;
     /// without them nothing is saved there.
-    pub fn new(wsl: Wsl, preferences: Option<PathBuf>, shared_config: Option<PathBuf>) -> Self {
+    pub fn new(wsl: Wsl, settings_path: Option<PathBuf>, shared_config: Option<PathBuf>) -> Self {
         let (sender, receiver) = channel();
         Self {
             wsl: Arc::new(wsl),
             sender,
             receiver,
-            preferences,
+            settings: Preferences::load(settings_path.as_deref()),
+            settings_path,
             shared_config,
             ready: false,
             page: Page::Installed,
@@ -162,40 +262,71 @@ impl App {
             focus_search: false,
             chosen_entry: None,
             usage: UsagePage::default(),
+            remote: Default::default(),
+            tools: Default::default(),
+            ssh: Default::default(),
+            keys: Default::default(),
+            tray: None,
+            tray_hint_shown: false,
+            hidden: false,
+            keep_awake: None,
+            starts_with_windows: None,
+            install_kind: None,
+            update: None,
+            banner: false,
+            wsl_version: None,
+            wsl_update: None,
             palette: None,
             dialog: None,
             question: None,
             error: None,
+            notice: None,
             busy: None,
             status: String::new(),
+        }
+    }
+
+    /// Reacts to everything that happened. This also runs while the window is hidden.
+    pub fn update(&mut self, ctx: &egui::Context) {
+        if !self.ready {
+            self.ready = true;
+            theme::install(ctx);
+            ctx.set_theme(self.settings.theme);
+            self.load_ssh();
+            let start = self.settings.start_page.as_ref().or(self.settings.last_page.as_ref());
+            if let Some(page) = Page::ALL.into_iter().find(|page| start.is_some_and(|start| start == page.title())) {
+                self.open_page(ctx, page);
+            }
+            self.refresh(ctx);
+        }
+
+        self.follow_window(ctx);
+        while let Ok(message) = self.receiver.try_recv() {
+            self.receive(ctx, message);
         }
     }
 
     /// Draws the whole window and reacts to input.
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        if !self.ready {
-            self.ready = true;
-            theme::install(&ctx);
-            ctx.set_theme(preferences::load(self.preferences.as_deref()));
-            self.refresh(&ctx);
-        }
-
-        while let Ok(message) = self.receiver.try_recv() {
-            self.receive(&ctx, message);
-        }
-
+        self.update(&ctx);
         self.shortcuts(&ctx);
         self.measure_when_due(&ctx);
 
         let colors = theme::palette(ui);
-        let sidebar = egui::Frame::new().fill(colors.sidebar).inner_margin(12);
-        egui::Panel::left("sidebar").resizable(false).exact_size(200.0).frame(sidebar).show(ui, |ui| self.sidebar(ui));
+        let narrow = self.settings.narrow_sidebar || ui.available_width() < NARROW_WINDOW;
+        let sidebar = egui::Frame::new().fill(colors.sidebar).inner_margin(if narrow { 8 } else { 12 });
+        egui::Panel::left("sidebar")
+            .resizable(false)
+            .exact_size(if narrow { 56.0 } else { 200.0 })
+            .frame(sidebar)
+            .show(ui, |ui| self.sidebar(ui, narrow));
         let page = egui::Frame::new().fill(colors.background).inner_margin(egui::Margin::symmetric(24, 18));
         egui::CentralPanel::default().frame(page).show(ui, |ui| self.page(ui));
 
         self.show_dialog(&ctx);
         self.show_question(&ctx);
+        self.show_notice(&ctx);
         self.show_error(&ctx);
         self.show_palette(&ctx);
     }
@@ -225,6 +356,7 @@ impl App {
 
         self.busy = Some(busy.into());
         self.status.clear();
+        let started = Instant::now();
         self.work(ctx, move |wsl| {
             let result = task(wsl);
             Message::Then(Box::new(move |app, ctx| {
@@ -232,6 +364,10 @@ impl App {
                 match result {
                     Ok(value) => done(app, ctx, value),
                     Err(error) => app.error = Some(error),
+                }
+                let news = app.error.as_ref().unwrap_or(&app.status);
+                if started.elapsed() >= LONG_TASK && !news.is_empty() {
+                    app.notify(ctx, "DevPilot", news);
                 }
                 app.refresh(ctx);
             }))
@@ -247,6 +383,10 @@ impl App {
     ) {
         self.question =
             Some(Question { title: title.into(), text: text.into(), button: button.into(), yes: Box::new(yes) });
+    }
+
+    fn inform(&mut self, title: &str, text: &str) {
+        self.notice = Some((title.into(), text.into()));
     }
 
     /// Lets the user choose a file or folder; nothing happens when they cancel.
@@ -292,6 +432,7 @@ impl App {
             Message::Usage(result) => self.usage.receive(result),
             Message::Then(then) => then(self, ctx),
             Message::Changed => self.list(ctx),
+            Message::Tray(event) => self.tray_event(ctx, event),
         }
     }
 
@@ -306,6 +447,9 @@ impl App {
         // Start on "Available" when there is nothing to show on "Installed".
         if !self.page_chosen && nothing_installed {
             self.open_page(ctx, Page::Available);
+        }
+        if self.page == Page::Remote && self.remote.needs_loading() {
+            self.load_remote(ctx);
         }
     }
 
@@ -328,6 +472,11 @@ impl App {
             Page::Available if matches!(self.catalog, Some(Ok(_))) => {}
             Page::Available => self.load_catalog(ctx),
             Page::Usage => self.usage.measure_soon(),
+            Page::Remote => self.load_remote(ctx),
+            Page::Tools => self.load_tools(ctx),
+            Page::Ssh => self.load_ssh(),
+            Page::Keys => self.load_keys(ctx),
+            Page::Settings => {}
         }
     }
 
@@ -353,11 +502,22 @@ impl App {
     fn open_page(&mut self, ctx: &egui::Context, page: Page) {
         self.page = page;
         self.page_chosen = true;
+        self.status.clear();
+        if page != Page::Settings {
+            // Written to the file when the window closes.
+            self.settings.last_page = Some(page.title().into());
+        }
         match page {
             Page::Installed => {}
             Page::Available if self.catalog.is_none() => self.load_catalog(ctx),
             Page::Available => {}
             Page::Usage => self.usage.measure_soon(),
+            Page::Remote => self.load_remote(ctx),
+            Page::Tools if self.tools.needs_loading() => self.load_tools(ctx),
+            Page::Tools => {}
+            Page::Ssh => self.load_ssh(),
+            Page::Keys => self.load_keys(ctx),
+            Page::Settings => {}
         }
     }
 
@@ -367,7 +527,7 @@ impl App {
         let palette = pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::P) || pressed(Modifiers::COMMAND, Key::K);
 
         // A dialog keeps the keyboard to itself.
-        if self.dialog.is_some() || self.question.is_some() || self.error.is_some() {
+        if self.dialog_open() && self.palette.is_none() {
             return;
         }
 
@@ -392,33 +552,48 @@ impl App {
         }
     }
 
-    fn sidebar(&mut self, ui: &mut Ui) {
-        ui.add_space(4.0);
-        ui.label(RichText::new("DevPilot").font(theme::semibold(18.0)));
-        ui.add_space(10.0);
+    /// The number beside a page: what it lists, or what waits there.
+    fn badge(&self, page: Page) -> usize {
+        match (page, &self.catalog) {
+            (Page::Installed, _) => self.distros().len(),
+            (Page::Available, Some(Ok(entries))) => entries.len(),
+            (Page::Tools, _) => self.tools.updates(),
+            (Page::Ssh, _) => self.ssh.hosts().len(),
+            (Page::Keys, _) => self.keys.count(),
+            (Page::Settings, _) => usize::from(self.banner),
+            _ => 0,
+        }
+    }
 
-        let installed = self.distros().len();
+    fn sidebar(&mut self, ui: &mut Ui, narrow: bool) {
+        ui.add_space(4.0);
+        if !narrow {
+            ui.label(RichText::new("DevPilot").font(theme::semibold(18.0)));
+        }
+
         for page in Page::ALL {
-            let badge = match (page, &self.catalog) {
-                (Page::Installed, _) if installed > 0 => installed.to_string(),
-                (Page::Available, Some(Ok(entries))) => entries.len().to_string(),
-                _ => String::new(),
-            };
-            if widgets::nav_item(ui, page.title(), &badge, self.page == page).clicked() {
+            match page.group() {
+                Some(group) if !narrow => {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(group).size(12.0).color(theme::palette(ui).muted));
+                }
+                Some(_) => {
+                    ui.separator();
+                }
+                None => {}
+            }
+            let badge = Some(self.badge(page)).filter(|&count| count > 0 && !narrow);
+            let badge = badge.map_or(String::new(), |count| count.to_string());
+            let mut item = widgets::nav_item(ui, page.icon(), page.title(), &badge, self.page == page, narrow);
+            if narrow {
+                item = item.on_hover_text(page.title());
+            }
+            if item.clicked() {
                 self.open_page(&ui.ctx().clone(), page);
             }
         }
 
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            let current = ui.ctx().options(|options| options.theme_preference);
-            egui::ComboBox::from_label("Theme").width(110.0).selected_text(theme_name(current)).show_ui(ui, |ui| {
-                for theme in [ThemePreference::System, ThemePreference::Light, ThemePreference::Dark] {
-                    if ui.selectable_label(theme == current, theme_name(theme)).clicked() {
-                        self.set_theme(ui.ctx(), theme);
-                    }
-                }
-            });
-
             let colors = theme::palette(ui);
             let running = self.distros().iter().filter(|d| d.running).count();
             let (color, text) = match &self.installed {
@@ -429,6 +604,24 @@ impl App {
                 Installed::Ready(_) if running == 0 => (colors.muted, "WSL is idle".into()),
                 Installed::Ready(list) => (colors.success, format!("{running} of {} running", list.len())),
             };
+            if narrow {
+                let dot = ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    widgets::dot(ui, color);
+                });
+                dot.response.on_hover_text(text);
+                return;
+            }
+
+            if let Some(newer) = &self.wsl_update {
+                let update = egui::Button::new(format!("Update WSL to {newer}"));
+                if ui.add_enabled(self.busy.is_none(), update).clicked() {
+                    self.request(&ui.ctx().clone(), actions::Action::UpdateWsl);
+                }
+            }
+            if let Some(version) = &self.wsl_version {
+                ui.label(RichText::new(format!("WSL {version}")).size(12.0).color(colors.muted));
+            }
             ui.horizontal(|ui| {
                 widgets::dot(ui, color);
                 ui.label(RichText::new(text).color(colors.secondary));
@@ -436,17 +629,11 @@ impl App {
         });
     }
 
-    fn set_theme(&mut self, ctx: &egui::Context, theme: ThemePreference) {
-        ctx.set_theme(theme);
-        if let Err(error) = preferences::save(self.preferences.as_deref(), theme) {
-            self.error = Some(format!("The theme could not be saved: {error}"));
-        }
-    }
-
     fn page(&mut self, ui: &mut Ui) {
+        self.update_banner(ui);
         ui.horizontal(|ui| {
             ui.heading(self.page.title());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            widgets::right_aligned(ui, |ui| {
                 if ui.button("Refresh").on_hover_text("F5").clicked() {
                     self.refresh(&ui.ctx().clone());
                 }
@@ -454,10 +641,11 @@ impl App {
                     self.palette = Some(CommandPalette::default());
                 }
                 if let Some(busy) = &self.busy {
-                    ui.label(busy);
+                    ui.add(Label::new(busy).truncate());
                     ui.spinner();
                 } else {
-                    ui.weak(&self.status);
+                    // Shortened when it does not fit; pointing at it shows all of it.
+                    ui.add(Label::new(RichText::new(&self.status).weak()).truncate());
                 }
             });
         });
@@ -468,6 +656,11 @@ impl App {
             Page::Installed => self.installed_page(ui),
             Page::Available => self.available_page(ui),
             Page::Usage => self.usage_page(ui),
+            Page::Remote => self.remote_page(ui),
+            Page::Tools => self.tools_page(ui),
+            Page::Ssh => self.ssh_page(ui),
+            Page::Keys => self.keys_page(ui),
+            Page::Settings => self.settings_page(ui),
         }
     }
 
@@ -480,6 +673,9 @@ impl App {
             Dialog::Import(form) => form.show(self, ctx),
             Dialog::Mounts(dialog) => dialog.show(self, ctx),
             Dialog::Settings(dialog) => dialog.show(self, ctx),
+            Dialog::SshHost(form) => form.show(self, ctx),
+            Dialog::NewKey(form) => form.show(self, ctx),
+            Dialog::Update(dialog) => dialog.show(self, ctx),
         };
     }
 
@@ -494,7 +690,7 @@ impl App {
             ui.label(RichText::new(&question.title).font(theme::semibold(18.0)));
             ui.label(&question.text);
             ui.add_space(8.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            widgets::right_aligned(ui, |ui| {
                 if ui.button("Cancel").clicked() {
                     answer = Some(false);
                 }
@@ -516,27 +712,26 @@ impl App {
     }
 
     fn show_error(&mut self, ctx: &egui::Context) {
-        let Some(error) = &self.error else {
-            return;
-        };
-
-        let modal = egui::Modal::new(egui::Id::unique("error")).show(ctx, |ui| {
-            ui.set_width(460.0);
-            ui.label(RichText::new("Something went wrong").font(theme::semibold(18.0)));
-            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| ui.label(error));
-            ui.add_space(8.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.button("Close").clicked()).inner
-        });
-        if modal.inner || modal.should_close() {
+        if self.error.as_ref().is_some_and(|error| message(ctx, "Something went wrong", error)) {
             self.error = None;
+        }
+    }
+
+    fn show_notice(&mut self, ctx: &egui::Context) {
+        if self.notice.as_ref().is_some_and(|(title, text)| message(ctx, title, text)) {
+            self.notice = None;
         }
     }
 }
 
-fn theme_name(theme: ThemePreference) -> &'static str {
-    match theme {
-        ThemePreference::System => "Windows",
-        ThemePreference::Light => "Light",
-        ThemePreference::Dark => "Dark",
-    }
+/// Shows a text that only has to be read. Returns true when it is closed.
+fn message(ctx: &egui::Context, title: &str, text: &str) -> bool {
+    let modal = egui::Modal::new(egui::Id::unique("message")).show(ctx, |ui| {
+        ui.set_width(460.0);
+        ui.label(RichText::new(title).font(theme::semibold(18.0)));
+        egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| ui.label(text));
+        ui.add_space(8.0);
+        widgets::right_aligned(ui, |ui| ui.button("Close").clicked()).inner
+    });
+    modal.inner || modal.should_close()
 }

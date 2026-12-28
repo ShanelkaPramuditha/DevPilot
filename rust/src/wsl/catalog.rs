@@ -4,7 +4,7 @@
 use regex_lite::Regex;
 use serde_json::Value;
 
-use crate::platform;
+use crate::{http, platform};
 
 const DEFAULT_URL: &str = "https://raw.githubusercontent.com/microsoft/WSL/master/distributions/DistributionInfo.json";
 
@@ -42,7 +42,7 @@ pub struct Entry {
 
 /// Downloads the catalog.
 pub fn download() -> Result<Vec<Entry>, String> {
-    parse(&platform::download(&platform::catalog_url().unwrap_or(DEFAULT_URL.into()))?)
+    parse(&http::text(&platform::catalog_url().unwrap_or(DEFAULT_URL.into()))?)
 }
 
 /// Reads the catalog file. A distribution listed both as an image and as an older Store

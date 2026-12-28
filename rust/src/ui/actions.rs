@@ -31,6 +31,8 @@ pub enum Action {
     Install(String),
     Import,
     SharedSettings,
+    InstallWsl,
+    UpdateWsl,
     Shutdown,
     FreeCache,
 }
@@ -64,8 +66,8 @@ impl Action {
     }
 
     /// The actions that are not about one distribution.
-    pub fn general() -> [Action; 4] {
-        [Action::Import, Action::SharedSettings, Action::Shutdown, Action::FreeCache]
+    pub fn general() -> [Action; 5] {
+        [Action::Import, Action::SharedSettings, Action::Shutdown, Action::FreeCache, Action::UpdateWsl]
     }
 
     /// The most used ones have their own button; the others are under "More".
@@ -93,6 +95,8 @@ impl Action {
             Action::Install(_) => "Install",
             Action::Import => "Import...",
             Action::SharedSettings => "WSL Settings...",
+            Action::InstallWsl => "Install WSL",
+            Action::UpdateWsl => "Update WSL",
             Action::Shutdown => "Shut Down WSL",
             Action::FreeCache => "Free Cached Memory",
         }
@@ -124,6 +128,11 @@ impl App {
                  keep a backup."
                     .into(),
                 format!("Delete {name}"),
+            ),
+            Action::InstallWsl => (
+                "Install WSL?".into(),
+                "Windows asks for administrator rights, and may need a restart afterwards.".into(),
+                "Install".into(),
             ),
             Action::Shutdown => (
                 "Shut down WSL?".into(),
@@ -170,6 +179,29 @@ impl App {
             Action::Unregister(name) => {
                 let done = format!("{name} was unregistered");
                 self.change(ctx, format!("Unregistering {name}..."), done, move |wsl| wsl.unregister(&name));
+            }
+            Action::InstallWsl => self.operate(
+                ctx,
+                "Installing WSL. Follow the console window...",
+                |wsl| {
+                    platform::install_wsl()?;
+                    Ok(wsl.is_installed())
+                },
+                |app, _, ready| {
+                    let text = if ready {
+                        "Choose a distribution on the Available page."
+                    } else {
+                        "Restart Windows to finish the installation, and then open DevPilot again."
+                    };
+                    app.inform("WSL has been installed", text);
+                },
+            ),
+            Action::UpdateWsl => {
+                let update =
+                    |_: &crate::wsl::Wsl| platform::update_wsl()?.wait().map(drop).map_err(|error| error.to_string());
+                self.operate(ctx, "Updating WSL. Follow the console window...", update, |app, ctx, ()| {
+                    app.check_wsl_version(ctx);
+                });
             }
             Action::Shutdown => {
                 self.change(ctx, "Shutting down WSL...".into(), "WSL is shut down".into(), |wsl| wsl.shutdown());

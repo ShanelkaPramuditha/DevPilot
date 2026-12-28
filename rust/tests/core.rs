@@ -1,6 +1,6 @@
 //! Expected values come from the C# app's tests, so both versions behave the same.
 
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use devpilot::core::{format, fuzzy};
 use devpilot::wsl::names;
@@ -70,4 +70,15 @@ fn only_wsl_names_are_accepted() {
     for name in ["", "  ", "my distro", "ubuntu/dev", "x&calc", "a\"b"] {
         assert!(names::validate(name).is_err(), "{name:?}");
     }
+}
+
+#[test]
+fn dates_are_in_local_time() {
+    let at = |seconds: u64, offset| format::date(UNIX_EPOCH + Duration::from_secs(seconds), offset);
+    assert_eq!(at(0, 0), "1 Jan 1970");
+    assert_eq!(at(1_709_164_800, 0), "29 Feb 2024");
+    assert_eq!(at(1_709_251_200, 0), "1 Mar 2024");
+    assert_eq!(at(1_798_761_599, 0), "31 Dec 2026");
+    assert_eq!(at(1_798_761_599, 19_800), "1 Jan 2027");
+    assert_eq!(at(0, -3600), "31 Dec 1969");
 }

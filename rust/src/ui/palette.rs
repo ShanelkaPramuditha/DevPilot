@@ -16,6 +16,7 @@ enum Command {
     Open(Page),
     Refresh,
     Run(Action),
+    Connect(String),
 }
 
 impl App {
@@ -32,6 +33,8 @@ impl App {
         }
         let general = Action::general().into_iter().filter(|action| self.can_run(action));
         commands.extend(general.map(|action| (action.label().to_string(), Command::Run(action))));
+        let hosts = self.ssh.hosts().iter().filter_map(|host| host.alias());
+        commands.extend(hosts.map(|alias| (format!("Connect with SSH: {alias}"), Command::Connect(alias.into()))));
         commands
     }
 
@@ -68,7 +71,7 @@ impl App {
             ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (index, (_, name, _)) in matches.iter().enumerate() {
-                    let row = widgets::nav_item(ui, name, "", index == palette.selected);
+                    let row = widgets::nav_item(ui, "", name, "", index == palette.selected, false);
                     if row.clicked() {
                         chosen = Some(index);
                     }
@@ -87,6 +90,7 @@ impl App {
                 Command::Open(page) => self.open_page(ctx, page),
                 Command::Refresh => self.refresh(ctx),
                 Command::Run(action) => self.request(ctx, action),
+                Command::Connect(alias) => self.connect_ssh(ctx, &alias),
             },
             None if modal.should_close() => {}
             None => self.palette = Some(palette),

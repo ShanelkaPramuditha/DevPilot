@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Align, FontId, Layout, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{self, FontId, RichText, ScrollArea, TextEdit, Ui};
 
 use super::copies::field;
 use super::{App, Dialog, theme, widgets};
@@ -334,7 +334,7 @@ impl SettingsDialog {
         }
 
         let mut close = false;
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        widgets::right_aligned(ui, |ui| {
             if self.closing {
                 if ui.button("Keep Editing").clicked() {
                     self.closing = false;
