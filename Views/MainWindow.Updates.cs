@@ -38,6 +38,7 @@ public partial class MainWindow
             await CheckForUpdatesInBackgroundAsync();
         };
         _updateTimer.Start();
+        _ = Task.Run(UpdateService.DeleteOldInstallers);
     }
 
     /// <summary>The newest update shown since DevPilot started; kept when its banner is dismissed.</summary>
