@@ -523,9 +523,8 @@ public partial class MainWindow
 
     private void RemoteCopyCommand_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string command })
+        if (sender is Button { Tag: string command } && TryCopy(command))
         {
-            Clipboard.SetText(command);
             BusyText.Text = $"Copied: {command}";
         }
     }

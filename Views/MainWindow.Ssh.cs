@@ -276,8 +276,10 @@ public partial class MainWindow
         }
 
         string command = SshService.CommandFor(alias, SshConfigPath);
-        Clipboard.SetText(command);
-        SshStatusText.Text = $"Copied: {command}";
+        if (TryCopy(command))
+        {
+            SshStatusText.Text = $"Copied: {command}";
+        }
     }
 
     private void SshAddHost_Click(object sender, RoutedEventArgs e) => EditSshHost(null, "Add Host", copy: false);

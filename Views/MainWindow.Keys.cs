@@ -72,9 +72,12 @@ public partial class MainWindow
             await SshKeyService.GenerateAsync(dialog.KeyPath, dialog.KeyType, dialog.Comment, dialog.Passphrase);
             await LoadKeysAsync();
 
-            Clipboard.SetText((await File.ReadAllTextAsync(dialog.KeyPath + ".pub")).Trim());
-            KeysStatusText.Text = $"Created {Path.GetFileName(dialog.KeyPath)}. Its public key is on the clipboard: paste it into GitHub " +
-                "(Settings → SSH and GPG keys) or a server's ~/.ssh/authorized_keys.";
+            KeysStatusText.Text = $"Created {Path.GetFileName(dialog.KeyPath)}.";
+            if (TryCopy((await File.ReadAllTextAsync(dialog.KeyPath + ".pub")).Trim()))
+            {
+                KeysStatusText.Text += " Its public key is on the clipboard: paste it into GitHub " +
+                    "(Settings → SSH and GPG keys) or a server's ~/.ssh/authorized_keys.";
+            }
 
             if (dialog.AddToAgent)
             {
@@ -102,8 +105,10 @@ public partial class MainWindow
             return;
         }
 
-        Clipboard.SetText((await File.ReadAllTextAsync(publicPath)).Trim());
-        KeysStatusText.Text = $"Copied the public key of {key.Name}. Paste it into GitHub (Settings → SSH and GPG keys) or a server's ~/.ssh/authorized_keys.";
+        if (TryCopy((await File.ReadAllTextAsync(publicPath)).Trim()))
+        {
+            KeysStatusText.Text = $"Copied the public key of {key.Name}. Paste it into GitHub (Settings → SSH and GPG keys) or a server's ~/.ssh/authorized_keys.";
+        }
     }
 
     private void KeyList_MouseDoubleClick(object sender, MouseButtonEventArgs e) => KeyCopy_Click(sender, e);
