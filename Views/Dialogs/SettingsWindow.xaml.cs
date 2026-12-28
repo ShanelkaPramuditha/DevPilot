@@ -27,6 +27,9 @@ public partial class SettingsWindow : Window
     private string _distroSaved = "";
     private string _globalSaved = "";
     private bool _distroLoaded;
+
+    /// <summary>False when .wslconfig exists but cannot be read; it is then never saved, so nothing in it is lost.</summary>
+    private bool _globalLoaded;
     private bool? _rawIsGlobal;
     private TabItem? _currentTab;
     private bool _busy;
@@ -64,9 +67,18 @@ public partial class SettingsWindow : Window
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        _globalDoc = IniDocument.Parse(SafeReadGlobal());
+        try
+        {
+            _globalDoc = IniDocument.Parse(WslSettings.ReadGlobalConfig());
+            _globalLoaded = true;
+            BuildForm(GlobalForm, WslSettings.GlobalSettings, isGlobal: true, users: null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowFormError(GlobalForm, $"{WslSettings.GlobalConfigPath} could not be read, so it cannot be changed here: {ex.Message}");
+        }
+
         _globalSaved = _globalDoc.ToString();
-        BuildForm(GlobalForm, WslSettings.GlobalSettings, isGlobal: true, users: null);
         LoadForms();
 
         FileSelector.Items.Clear();
@@ -100,13 +112,7 @@ public partial class SettingsWindow : Window
 
             if (!_distroLoaded)
             {
-                var error = new TextBlock
-                {
-                    Text = $"The settings of {distro.Name} could not be read.",
-                    TextWrapping = TextWrapping.Wrap
-                };
-                error.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Error");
-                DistroForm.Children.Add(error);
+                ShowFormError(DistroForm, $"The settings of {distro.Name} could not be read.");
             }
         }
 
@@ -114,6 +120,14 @@ public partial class SettingsWindow : Window
     }
 
     #region Form
+
+    /// <summary>Shows an error in place of the settings.</summary>
+    private static void ShowFormError(StackPanel panel, string message)
+    {
+        var error = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap };
+        error.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Error");
+        panel.Children.Add(error);
+    }
 
     /// <summary>
     /// Creates one row per setting: its name and description on the left,
@@ -341,15 +355,17 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        bool unavailable = !isGlobal && !_distroLoaded;
+        bool unavailable = isGlobal ? !_globalLoaded : !_distroLoaded;
         _rawIsGlobal = unavailable ? null : isGlobal;
         RawBox.IsEnabled = !unavailable;
         RawBox.Text = unavailable ? "" : (isGlobal ? _globalDoc : _distroDoc).ToString();
-        FileHint.Text = isGlobal
-            ? File.Exists(WslSettings.GlobalConfigPath)
+        FileHint.Text = unavailable
+            ? "Could not be read."
+            : !isGlobal
+            ? "Inside the distribution. Saved as root."
+            : File.Exists(WslSettings.GlobalConfigPath)
                 ? $"{WslSettings.GlobalConfigPath}. Shared by all WSL 2 distributions."
-                : $"{WslSettings.GlobalConfigPath} does not exist yet. It is created when you save."
-            : unavailable ? "Could not be read." : "Inside the distribution. Saved as root.";
+                : $"{WslSettings.GlobalConfigPath} does not exist yet. It is created when you save.";
     }
 
     private void CommitRaw()
@@ -395,7 +411,7 @@ public partial class SettingsWindow : Window
 
     private bool DistroChanged => _distroLoaded && _distroDoc.ToString() != _distroSaved;
 
-    private bool GlobalChanged => _globalDoc.ToString() != _globalSaved;
+    private bool GlobalChanged => _globalLoaded && _globalDoc.ToString() != _globalSaved;
 
     private async Task<bool> SaveAsync(bool restart)
     {
@@ -722,18 +738,6 @@ public partial class SettingsWindow : Window
             Tabs.IsEnabled = true;
             SaveButton.IsEnabled = true;
             SaveRestartButton.IsEnabled = true;
-        }
-    }
-
-    private static string SafeReadGlobal()
-    {
-        try
-        {
-            return WslSettings.ReadGlobalConfig();
-        }
-        catch
-        {
-            return "";
         }
     }
 }
