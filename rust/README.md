@@ -26,6 +26,7 @@ What it does better:
 - One program file of about 6 MB, with no .NET.
 - A usage refresh starts `wsl.exe` once per running distribution, plus once for the list.
 - Running distributions are recognised when Windows is not in English.
+- Every distribution, tool, host and key has its own buttons, so nothing has to be selected first.
 - The interface itself has tests, including names for screen readers.
 
 ## Build, run and test
@@ -59,6 +60,10 @@ src/ui/              The interface: one file per page or dialog, plus actions, c
 tests/               Tests through the public interface; support/ has the stand-in for wsl.exe
 ```
 
+- Lists are made of `Item`s (`src/ui/widgets.rs`): a picture, a title with short labels, a line of details, and the
+  actions at the right. Colours are in `src/ui/theme.rs`.
+- Icons come from [Phosphor](https://phosphoricons.com) (MIT). `assets/icons.ttf` holds only the ones in use; to add one,
+  run `pyftsubset Phosphor.ttf --unicodes=<codes> --no-hinting` with every code of `src/ui/icons.rs` and the new one.
 - The interface uses [egui](https://github.com/emilk/egui), drawn with OpenGL. It needs no web view or runtime.
 - The interface never waits: slow work runs in `App::work` on its own thread and sends a `Message` back.
 - Work with output to follow, such as installing a tool, runs in `App::run_job` and shows a console.

@@ -6,6 +6,7 @@ use std::time::Duration;
 use eframe::egui;
 
 use super::copies::{CloneForm, ImportForm};
+use super::icons;
 use super::mounts::MountsDialog;
 use super::settings::SettingsDialog;
 use super::{App, Dialog, Message};
@@ -70,10 +71,32 @@ impl Action {
         [Action::Import, Action::SharedSettings, Action::Shutdown, Action::FreeCache, Action::UpdateWsl]
     }
 
-    /// The most used ones have their own button; the others are under "More".
+    /// The ones an item of the Installed page has its own buttons for; the others are in its menu.
     pub fn has_button(&self) -> bool {
-        use Action::*;
-        matches!(self, Terminal(_) | VsCode(_) | Files(_) | Start(_) | Stop(_) | Restart(_))
+        matches!(self, Action::Terminal(_) | Action::VsCode(_) | Action::Files(_) | Action::Start(_) | Action::Stop(_))
+    }
+
+    pub fn icon(&self) -> &'static str {
+        match self {
+            Action::Terminal(_) => icons::TERMINAL,
+            Action::VsCode(_) => icons::CODE,
+            Action::Files(_) => icons::FOLDER,
+            Action::Start(_) => icons::PLAY,
+            Action::Stop(_) => icons::STOP,
+            Action::Restart(_) => icons::REFRESH,
+            Action::SetDefault(_) => icons::STAR,
+            Action::Mounts(_) => icons::DISK,
+            Action::Settings(_) | Action::SharedSettings => icons::GEAR,
+            Action::Convert(..) => icons::CONVERT,
+            Action::Clone(_) => icons::COPY,
+            Action::Export(_) => icons::EXPORT,
+            Action::Unregister(_) => icons::TRASH,
+            Action::Install(_) | Action::InstallWsl => icons::DOWNLOAD,
+            Action::Import => icons::IMPORT,
+            Action::UpdateWsl => icons::UPDATE,
+            Action::Shutdown => icons::POWER,
+            Action::FreeCache => icons::BROOM,
+        }
     }
 
     pub fn label(&self) -> &'static str {

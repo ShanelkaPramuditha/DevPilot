@@ -59,7 +59,7 @@ impl MountsDialog {
 
     pub fn show(mut self, app: &mut App, ctx: &egui::Context) -> Option<Dialog> {
         let idle = app.busy.is_none();
-        let modal = egui::Modal::new(egui::Id::unique("mounts")).show(ctx, |ui| {
+        let modal = widgets::dialog(ctx, egui::Id::unique("mounts")).show(ctx, |ui| {
             ui.set_width(720.0);
             ui.label(RichText::new(format!("Windows folders in {}", self.distro)).font(theme::semibold(18.0)));
             match &app.busy {
@@ -211,7 +211,7 @@ impl MountsDialog {
         let mut add = false;
         let mut cancel = false;
         ui.horizontal(|ui| {
-            add = widgets::primary_button(ui, "Add Mount", true).clicked();
+            add = widgets::primary_button(ui, "", "Add Mount", "", true).clicked();
             cancel = ui.button("Cancel").clicked();
         });
         if cancel {

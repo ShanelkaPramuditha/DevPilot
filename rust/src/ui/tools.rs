@@ -1,13 +1,22 @@
 //! The Dev Tools page: what is installed on Windows or in a distribution, and changing that.
 
-use eframe::egui::{self, Button, RichText, ScrollArea, Ui};
+use eframe::egui::{self, ScrollArea, Ui};
 
 use super::console::Console;
-use super::{App, Message, theme, widgets};
+use super::widgets::{Badge, Item};
+use super::{App, Message, icons, theme, widgets};
 use crate::platform;
 use crate::tools::{Change, Status, linux, winget};
 
-const COLUMNS: [(&str, f32); 4] = [("Tool", 1.7), ("", 4.2), ("Version", 1.3), ("Status", 1.5)];
+fn icon(id: &str) -> &'static str {
+    match id {
+        "git" | "gh" => icons::CODE,
+        "docker" | "node" => icons::CUBE,
+        "vscode" => icons::EDIT,
+        "terminal" | "pwsh" => icons::TERMINAL,
+        _ => icons::WRENCH,
+    }
+}
 
 #[derive(Default)]
 pub struct ToolsPage {
@@ -99,6 +108,7 @@ impl App {
             });
             ui.weak(&self.tools.hint);
         });
+        ui.add_space(4.0);
         if target != self.tools.target {
             self.tools.target = target;
             (self.tools.rows, self.tools.info) = (None, None);
@@ -108,58 +118,50 @@ impl App {
 
         let rows = match &self.tools.rows {
             Some(Ok(rows)) => rows,
-            Some(Err(error)) => return widgets::placeholder(ui, "The installed tools could not be read", error),
+            Some(Err(error)) => {
+                return widgets::placeholder(ui, icons::WARNING, "The installed tools could not be read", error);
+            }
             None => {
                 let text = match &self.tools.target {
                     None => "Asking winget...".into(),
                     Some(distro) => format!("Asking {distro}. This starts the distribution."),
                 };
-                return widgets::placeholder(ui, "Checking installed tools...", &text);
+                return widgets::placeholder(ui, "", "Checking installed tools...", &text);
             }
         };
 
         let mut change = None;
-        let selected = rows.iter().find(|row| Some(row.tool.id) == self.tools.selected).or(rows.first());
-        if let Some(row) = selected {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(row.tool.name);
-                actions(ui, row, idle, &mut change);
-            });
-            if let Some(note) = row.note.as_deref().or(row.elsewhere) {
-                ui.weak(note);
-            }
-        }
-
         let mut select = None;
-        widgets::card(ui, |ui| {
-            widgets::table_header(ui, &COLUMNS);
-            ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for row in rows {
-                    let label = format!("{}, {}", row.tool.name, row.text().to_lowercase());
-                    let is_selected = selected.is_some_and(|selected| selected.tool.id == row.tool.id);
-                    let response = widgets::table_row(ui, &label, &COLUMNS, is_selected, |ui, column| {
-                        let colors = theme::palette(ui);
-                        match column {
-                            0 => widgets::text(ui, row.tool.name),
-                            1 => widgets::text(ui, RichText::new(row.tool.description).color(colors.secondary)),
-                            2 => widgets::text(ui, row.version.as_deref().unwrap_or("—")),
-                            _ => {
-                                let color = match row {
-                                    Status { update: Some(_), .. } => colors.accent_text,
-                                    Status { installed: true, .. } => colors.success,
-                                    _ => colors.muted,
-                                };
-                                widgets::text(ui, RichText::new(row.text()).color(color));
-                            }
-                        }
-                    });
-                    if response.clicked() || response.secondary_clicked() {
-                        select = Some(row.tool.id);
-                    }
-                    response.context_menu(|ui| actions(ui, row, idle, &mut change));
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            for row in rows {
+                let colors = theme::palette(ui);
+                let state = match row {
+                    Status { supported: false, .. } => (row.text(), colors.muted),
+                    Status { update: Some(_), .. } => (row.text(), colors.accent_text),
+                    Status { installed: true, .. } => (row.text(), colors.success),
+                    _ => ("", colors.muted),
+                };
+                let mut chips: Vec<_> = Some(state).filter(|(text, _)| !text.is_empty()).into_iter().collect();
+                if let Some(version) = &row.version {
+                    chips.push((version, colors.muted));
                 }
-            });
+                let selected = self.tools.selected == Some(row.tool.id);
+                // The selected one explains itself.
+                let note = row.elsewhere.or(row.note.as_deref());
+                let note = note.filter(|_| selected || !row.supported || row.elsewhere.is_some());
+                let item = Item {
+                    label: &format!("{}, {}", row.tool.name, row.text().to_lowercase()),
+                    selected,
+                    badge: Badge::Icon(icon(row.tool.id)),
+                    title: row.tool.name,
+                    chips: &chips,
+                    detail: note.unwrap_or(row.tool.description),
+                };
+                let response = widgets::item(ui, &item, |ui| actions(ui, row, idle, &mut change));
+                if response.clicked() {
+                    select = Some(row.tool.id);
+                }
+            }
         });
 
         if select.is_some() {
@@ -234,23 +236,34 @@ impl App {
     }
 }
 
-/// The buttons, or menu items, for one tool.
+/// What can be done with a tool: the likely thing as a button, the rest in a menu.
 fn actions(ui: &mut Ui, row: &Status, idle: bool, change: &mut Option<(Status, Change)>) {
-    let update = row.update.as_ref().map_or("Update".into(), |version| format!("Update to {version}"));
-    let choices = if row.installed {
-        vec![(Change::Update, update), (Change::Uninstall, "Uninstall...".into())]
-    } else {
-        vec![(Change::Install, "Install".to_string())]
-    };
-    for (choice, text) in choices {
-        if ui.add_enabled(idle && row.can(choice), Button::new(text)).clicked() {
-            *change = Some((row.clone(), choice));
-            ui.close();
+    let name = row.tool.name;
+    let can = |change| idle && row.can(change);
+    let mut choose = |choice| *change = Some((row.clone(), choice));
+    widgets::more_menu(ui, &format!("More actions for {name}"), |ui| {
+        if row.installed {
+            if row.update.is_none() && widgets::menu_item(ui, icons::UPDATE, "Update", can(Change::Update)) {
+                choose(Change::Update);
+            }
+            if widgets::menu_item(ui, icons::TRASH, "Uninstall...", can(Change::Uninstall)) {
+                choose(Change::Uninstall);
+            }
         }
-    }
-    if ui.button("Website").on_hover_text(row.tool.website).clicked() {
-        // A browser that does not open is plain to see.
-        let _ = platform::open(row.tool.website);
-        ui.close();
+        if widgets::menu_item(ui, icons::OPEN, "Website", true) {
+            // A browser that does not open is plain to see.
+            let _ = platform::open(row.tool.website);
+        }
+    });
+    if let Some(version) = &row.update {
+        let (text, name) = (format!("Update to {version}"), format!("Update {name} to {version}"));
+        if widgets::primary_button(ui, icons::UPDATE, &text, &name, can(Change::Update)).clicked() {
+            choose(Change::Update);
+        }
+    } else if !row.installed && row.supported {
+        let name = format!("Install {name}");
+        if widgets::icon_button(ui, icons::DOWNLOAD, "Install", &name, can(Change::Install)).clicked() {
+            choose(Change::Install);
+        }
     }
 }

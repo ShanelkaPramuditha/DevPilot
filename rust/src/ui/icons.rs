@@ -1,0 +1,41 @@
+//! The pictures in `assets/icons.ttf`: a part of the Phosphor icons (MIT, see `assets/icons-license.txt`).
+//! README.md says how to add one.
+
+pub const BROOM: &str = "\u{EC54}";
+pub const CHART: &str = "\u{E156}";
+pub const CHECK: &str = "\u{E182}";
+pub const CODE: &str = "\u{E1BC}";
+pub const CONNECT: &str = "\u{EB5A}";
+pub const CONVERT: &str = "\u{E094}";
+pub const COPY: &str = "\u{E1CA}";
+pub const CUBE: &str = "\u{E1DA}";
+pub const DISK: &str = "\u{E2A0}";
+pub const DOWNLOAD: &str = "\u{E20C}";
+pub const EDIT: &str = "\u{E3B4}";
+pub const EXPORT: &str = "\u{EAF0}";
+pub const FOLDER: &str = "\u{E256}";
+pub const GEAR: &str = "\u{E270}";
+pub const GLOBE: &str = "\u{E28C}";
+pub const GOOD: &str = "\u{E184}";
+pub const IMPORT: &str = "\u{E232}";
+pub const KEY: &str = "\u{E2D6}";
+pub const KEYBOARD: &str = "\u{E2D8}";
+pub const MORE: &str = "\u{E1FE}";
+pub const OPEN: &str = "\u{E5DE}";
+pub const PLAY: &str = "\u{E3D0}";
+pub const PLUS: &str = "\u{E3D4}";
+pub const POWER: &str = "\u{E3DA}";
+pub const REFRESH: &str = "\u{E036}";
+pub const SEARCH: &str = "\u{E30C}";
+pub const SHIELD: &str = "\u{E40C}";
+pub const SHOW: &str = "\u{E220}";
+pub const SIDEBAR: &str = "\u{EC24}";
+pub const STAR: &str = "\u{E46A}";
+pub const STOP: &str = "\u{E46C}";
+pub const TERMINAL: &str = "\u{E47E}";
+pub const TIP: &str = "\u{E2DC}";
+pub const TRASH: &str = "\u{E4A6}";
+pub const UPDATE: &str = "\u{E030}";
+pub const WARNING: &str = "\u{E4E0}";
+pub const WINDOW: &str = "\u{EAE8}";
+pub const WRENCH: &str = "\u{E5D4}";

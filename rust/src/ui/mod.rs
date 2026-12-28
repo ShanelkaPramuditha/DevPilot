@@ -6,6 +6,7 @@ mod available;
 mod background;
 mod console;
 mod copies;
+mod icons;
 mod installed;
 mod keys;
 mod mounts;
@@ -26,7 +27,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align, Key, KeyboardShortcut, Label, Layout, Modifiers, RichText, Ui};
+use eframe::egui::{self, Align2, Color32, Key, KeyboardShortcut, Label, Margin, Modifiers, RichText, Sense, Ui, vec2};
 
 use crate::platform::{self, InstallKind, Pick, Tray, TrayEvent};
 use crate::preferences::Preferences;
@@ -36,7 +37,6 @@ use crate::wsl::usage::Snapshot;
 use crate::wsl::{Distro, Wsl};
 use palette::CommandPalette;
 use usage::UsagePage;
-use widgets::Sort;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -78,15 +78,13 @@ impl Page {
 
     fn subtitle(self) -> &'static str {
         match self {
-            Page::Installed => {
-                "Your WSL distributions. Right-click one for every action; double-click it for a terminal."
-            }
+            Page::Installed => "The Linux distributions on this PC.",
             Page::Available => "Distributions you can install.",
             Page::Usage => "Live CPU, memory, disk and ports of the running distributions.",
             Page::Remote => "Reach a distribution from other computers, on your network or from anywhere.",
             Page::Tools => "Install, update and remove developer tools on Windows or inside a distribution.",
-            Page::Ssh => "Hosts in your SSH config. Right-click one for every action; double-click it to connect.",
-            Page::Keys => "Your SSH key pairs. Double-click one to copy its public key.",
+            Page::Ssh => "Servers you connect to by name, from your SSH config file.",
+            Page::Keys => "They let you sign in to servers and GitHub without a password.",
             Page::Settings => "How DevPilot starts, looks, tells you about things and updates.",
         }
     }
@@ -101,17 +99,16 @@ impl Page {
         }
     }
 
-    /// Its picture in Windows' own icon font.
     fn icon(self) -> &'static str {
         match self {
-            Page::Installed => "\u{E756}",
-            Page::Available => "\u{E896}",
-            Page::Usage => "\u{E9D9}",
-            Page::Remote => "\u{E774}",
-            Page::Tools => "\u{E90F}",
-            Page::Ssh => "\u{E8D7}",
-            Page::Keys => "\u{E192}",
-            Page::Settings => "\u{E9E9}",
+            Page::Installed => icons::CUBE,
+            Page::Available => icons::DOWNLOAD,
+            Page::Usage => icons::CHART,
+            Page::Remote => icons::GLOBE,
+            Page::Tools => icons::WRENCH,
+            Page::Ssh => icons::WINDOW,
+            Page::Keys => icons::KEY,
+            Page::Settings => icons::GEAR,
         }
     }
 
@@ -192,8 +189,8 @@ pub struct App {
     page: Page,
     page_chosen: bool,
     installed: Installed,
-    installed_sort: Sort,
-    available_sort: Sort,
+    installed_sort: installed::Order,
+    available_sort: available::Order,
     sizes: available::Sizes,
     selected: Option<String>,
     listing: bool,
@@ -237,6 +234,8 @@ pub struct App {
     /// What is running now; other actions wait until it is done.
     busy: Option<String>,
     status: String,
+    /// The status that is shown, and since when.
+    toast: (String, Instant),
 }
 
 impl App {
@@ -255,8 +254,8 @@ impl App {
             page: Page::Installed,
             page_chosen: false,
             installed: Installed::Loading,
-            installed_sort: Sort::default(),
-            available_sort: Sort::default(),
+            installed_sort: Default::default(),
+            available_sort: Default::default(),
             sizes: Default::default(),
             selected: None,
             listing: false,
@@ -289,6 +288,7 @@ impl App {
             notice: None,
             busy: None,
             status: String::new(),
+            toast: (String::new(), Instant::now()),
         }
     }
 
@@ -321,15 +321,16 @@ impl App {
 
         let colors = theme::palette(ui);
         let narrow = self.settings.narrow_sidebar || ui.available_width() < NARROW_WINDOW;
-        let sidebar = egui::Frame::new().fill(colors.sidebar).inner_margin(if narrow { 8 } else { 12 });
+        let sidebar = egui::Frame::new().fill(colors.sidebar).inner_margin(if narrow { 10 } else { 14 });
         egui::Panel::left("sidebar")
             .resizable(false)
-            .exact_size(if narrow { 56.0 } else { 200.0 })
+            .exact_size(if narrow { 56.0 } else { 216.0 })
             .frame(sidebar)
             .show(ui, |ui| self.sidebar(ui, narrow));
-        let page = egui::Frame::new().fill(colors.background).inner_margin(egui::Margin::symmetric(24, 18));
+        let page = egui::Frame::new().fill(colors.background).inner_margin(egui::Margin::symmetric(28, 22));
         egui::CentralPanel::default().frame(page).show(ui, |ui| self.page(ui));
 
+        self.show_toast(&ctx);
         self.show_dialog(&ctx);
         self.show_question(&ctx);
         self.show_notice(&ctx);
@@ -468,10 +469,6 @@ impl App {
         }
     }
 
-    fn selected_distro(&self) -> Option<&Distro> {
-        self.distros().iter().find(|d| Some(&d.name) == self.selected.as_ref())
-    }
-
     /// Reads what may have changed. Remote Access and Dev Tools look inside a distribution, which would
     /// start one that was just stopped, so they are only read when the user asks.
     fn refresh_after_change(&mut self, ctx: &egui::Context) {
@@ -593,65 +590,124 @@ impl App {
     }
 
     fn sidebar(&mut self, ui: &mut Ui, narrow: bool) {
+        // First, so that it keeps its place when the window is low.
+        egui::Panel::bottom("wsl").show_separator_line(false).frame(egui::Frame::new()).show(ui, |ui| {
+            self.wsl_status(ui, narrow);
+        });
+
         ui.add_space(4.0);
-        if !narrow {
-            ui.label(RichText::new("DevPilot").font(theme::semibold(18.0)));
+        let colors = theme::palette(ui);
+        ui.horizontal(|ui| {
+            let (logo, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+            ui.painter().rect_filled(logo, 10.0, colors.accent_button);
+            ui.painter().text(logo.center(), Align2::CENTER_CENTER, icons::TERMINAL, theme::icon(20.0), Color32::WHITE);
+            if !narrow {
+                ui.label(RichText::new("DevPilot").font(theme::semibold(18.0)));
+            }
+        });
+        ui.add_space(6.0);
+
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for page in Page::ALL {
+                match page.group() {
+                    Some(group) if !narrow => {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(group).size(12.0).color(colors.muted));
+                        ui.add_space(2.0);
+                    }
+                    Some(_) => ui.add_space(10.0),
+                    None => {}
+                }
+                let badge = Some(self.badge(page)).filter(|&count| count > 0 && !narrow);
+                let badge = badge.map_or(String::new(), |count| count.to_string());
+                let mut item = widgets::nav_item(ui, page.icon(), page.title(), &badge, self.page == page, narrow);
+                if narrow {
+                    item = item.on_hover_text(page.title());
+                }
+                if item.clicked() {
+                    self.open_page(&ui.ctx().clone(), page);
+                }
+            }
+        });
+    }
+
+    /// Whether WSL runs, and its version.
+    fn wsl_status(&mut self, ui: &mut Ui, narrow: bool) {
+        let colors = theme::palette(ui);
+        let running = self.distros().iter().filter(|d| d.running).count();
+        let (color, text) = match &self.installed {
+            Installed::Loading => (colors.muted, "Looking for WSL...".into()),
+            Installed::NoWsl => (colors.muted, "WSL is not installed".into()),
+            Installed::Failed(_) => (colors.critical, "WSL does not answer".into()),
+            Installed::Ready(list) if list.is_empty() => (colors.muted, "No distributions yet".into()),
+            Installed::Ready(_) if running == 0 => (colors.muted, "WSL is idle".into()),
+            Installed::Ready(list) => (colors.success, format!("{running} of {} running", list.len())),
+        };
+        if narrow {
+            let dot = ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                widgets::dot(ui, color);
+            });
+            dot.response.on_hover_text(text);
+            return;
         }
 
-        for page in Page::ALL {
-            match page.group() {
-                Some(group) if !narrow => {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(group).size(12.0).color(theme::palette(ui).muted));
-                }
-                Some(_) => {
-                    ui.separator();
-                }
-                None => {}
-            }
-            let badge = Some(self.badge(page)).filter(|&count| count > 0 && !narrow);
-            let badge = badge.map_or(String::new(), |count| count.to_string());
-            let mut item = widgets::nav_item(ui, page.icon(), page.title(), &badge, self.page == page, narrow);
-            if narrow {
-                item = item.on_hover_text(page.title());
-            }
-            if item.clicked() {
-                self.open_page(&ui.ctx().clone(), page);
-            }
-        }
-
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            let colors = theme::palette(ui);
-            let running = self.distros().iter().filter(|d| d.running).count();
-            let (color, text) = match &self.installed {
-                Installed::Loading => (colors.muted, "Looking for WSL...".into()),
-                Installed::NoWsl => (colors.muted, "WSL is not installed".into()),
-                Installed::Failed(_) => (colors.critical, "WSL does not answer".into()),
-                Installed::Ready(list) if list.is_empty() => (colors.muted, "No distributions yet".into()),
-                Installed::Ready(_) if running == 0 => (colors.muted, "WSL is idle".into()),
-                Installed::Ready(list) => (colors.success, format!("{running} of {} running", list.len())),
-            };
-            if narrow {
-                let dot = ui.horizontal(|ui| {
-                    ui.add_space(14.0);
-                    widgets::dot(ui, color);
-                });
-                dot.response.on_hover_text(text);
-                return;
-            }
-
-            if let Some(newer) = &self.wsl_update {
-                let update = egui::Button::new(format!("Update WSL to {newer}"));
-                if ui.add_enabled(self.busy.is_none(), update).clicked() {
-                    self.request(&ui.ctx().clone(), actions::Action::UpdateWsl);
-                }
-            }
+        let frame = egui::Frame::new().fill(colors.background).corner_radius(10).inner_margin(12);
+        frame.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.horizontal(|ui| {
+                widgets::dot(ui, color);
+                ui.label(text);
+            });
             if let Some(version) = &self.wsl_version {
                 ui.label(RichText::new(format!("WSL {version}")).size(12.0).color(colors.muted));
             }
-            ui.horizontal(|ui| {
-                widgets::dot(ui, color);
-                ui.label(RichText::new(text).color(colors.secondary));
+            if let Some(newer) = &self.wsl_update {
+                let text = format!("Update to {newer}");
+                let name = format!("Update WSL to {newer}");
+                if widgets::icon_button(ui, icons::UPDATE, &text, &name, self.busy.is_none()).clicked() {
+                    self.request(&ui.ctx().clone(), actions::Action::UpdateWsl);
+                }
+            }
+        });
+    }
+
+    /// What is running now or was just done, over the lower edge of the window.
+    fn show_toast(&mut self, ctx: &egui::Context) {
+        if self.toast.0 != self.status {
+            self.toast = (self.status.clone(), Instant::now());
+        }
+        let text = match &self.busy {
+            Some(busy) => busy,
+            None if self.status.is_empty() => return,
+            None => {
+                // Long texts take longer to read.
+                let time = Duration::from_millis(4000 + 60 * self.status.chars().count() as u64);
+                let age = self.toast.1.elapsed();
+                if age >= time {
+                    self.status.clear();
+                    return;
+                }
+                ctx.request_repaint_after(time - age);
+                &self.status
+            }
+        };
+
+        let area = egui::Area::new(egui::Id::unique("toast")).order(egui::Order::Foreground).interactable(false);
+        area.anchor(Align2::CENTER_BOTTOM, vec2(0.0, -20.0)).show(ctx, |ui| {
+            let colors = theme::palette(ui);
+            egui::Frame::popup(ui.style()).corner_radius(12).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+                ui.set_max_width(560.0);
+                ui.horizontal(|ui| {
+                    if self.busy.is_some() {
+                        ui.add(egui::Spinner::new().size(18.0).color(colors.accent));
+                    } else {
+                        ui.label(RichText::new(icons::GOOD).font(theme::icon(20.0)).color(colors.success));
+                    }
+                    ui.add(Label::new(text).wrap());
+                });
             });
         });
     }
@@ -661,23 +717,17 @@ impl App {
         ui.horizontal(|ui| {
             ui.heading(self.page.title());
             widgets::right_aligned(ui, |ui| {
-                if ui.button("Refresh").on_hover_text("F5").clicked() {
+                if widgets::icon_button(ui, icons::REFRESH, "", "Refresh", true).clicked() {
                     self.refresh(&ui.ctx().clone());
                 }
-                if ui.button("Commands").on_hover_text("Ctrl+K").clicked() {
+                let search = widgets::icon_button(ui, icons::SEARCH, "Find anything", "", true);
+                if search.on_hover_text("Ctrl+K").clicked() {
                     self.palette = Some(CommandPalette::default());
-                }
-                if let Some(busy) = &self.busy {
-                    ui.add(Label::new(busy).truncate());
-                    ui.spinner();
-                } else {
-                    // Shortened when it does not fit; pointing at it shows all of it.
-                    ui.add(Label::new(RichText::new(&self.status).weak()).truncate());
                 }
             });
         });
-        ui.weak(self.page.subtitle());
-        ui.add_space(8.0);
+        ui.add(Label::new(RichText::new(self.page.subtitle()).color(theme::palette(ui).secondary)));
+        ui.add_space(12.0);
 
         match self.page {
             Page::Installed => self.installed_page(ui),
@@ -712,7 +762,7 @@ impl App {
         };
 
         let mut answer = None;
-        let modal = egui::Modal::new(egui::Id::unique("question")).show(ctx, |ui| {
+        let modal = widgets::dialog(ctx, egui::Id::unique("question")).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.label(RichText::new(&question.title).font(theme::semibold(18.0)));
             ui.label(&question.text);
@@ -721,7 +771,7 @@ impl App {
                 if ui.button("Cancel").clicked() {
                     answer = Some(false);
                 }
-                if widgets::primary_button(ui, &question.button, true).clicked() {
+                if widgets::primary_button(ui, "", &question.button, "", true).clicked() {
                     answer = Some(true);
                 }
             });
@@ -753,7 +803,7 @@ impl App {
 
 /// Shows a text that only has to be read. Returns true when it is closed.
 fn message(ctx: &egui::Context, title: &str, text: &str) -> bool {
-    let modal = egui::Modal::new(egui::Id::unique("message")).show(ctx, |ui| {
+    let modal = widgets::dialog(ctx, egui::Id::unique("message")).show(ctx, |ui| {
         ui.set_width(460.0);
         ui.label(RichText::new(title).font(theme::semibold(18.0)));
         egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| ui.label(text));

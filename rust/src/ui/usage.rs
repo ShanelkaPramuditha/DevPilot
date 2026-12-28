@@ -3,10 +3,12 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, FontId, Rect, RichText, ScrollArea, Sense, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{
+    self, Align, Color32, FontId, Layout, Rect, RichText, ScrollArea, Sense, Shape, Stroke, Ui, pos2, vec2,
+};
 
 use super::actions::Action;
-use super::{App, Message, Page, theme, widgets};
+use super::{App, Message, Page, icons, theme, widgets};
 use crate::core::format;
 use crate::platform;
 use crate::wsl::health::{self, Fix, Severity};
@@ -108,24 +110,15 @@ impl App {
     pub(super) fn usage_page(&mut self, ui: &mut Ui) {
         let snapshot = match &self.usage.snapshot {
             Some(Ok(snapshot)) => snapshot,
-            Some(Err(error)) => return widgets::placeholder(ui, "The usage could not be read", error),
-            None => return widgets::placeholder(ui, "Measuring...", ""),
+            Some(Err(error)) => return widgets::placeholder(ui, icons::WARNING, "The usage could not be read", error),
+            None => return widgets::placeholder(ui, "", "Measuring...", ""),
         };
 
         let mut fix = None;
         let mut select = None;
         let mut interval = self.settings.usage_interval;
-        ui.horizontal(|ui| {
-            let label = ui.label("Measure");
-            let shown = INTERVALS.iter().find(|(seconds, _)| *seconds == interval).map_or("", |(_, text)| text);
-            let list = egui::ComboBox::from_id_salt("interval").width(180.0).selected_text(shown);
-            let list = list.show_ui(ui, |ui| {
-                for (seconds, text) in INTERVALS {
-                    ui.selectable_value(&mut interval, seconds, text);
-                }
-            });
-            list.response.labelled_by(label.id);
-        });
+        ui.horizontal(|ui| widgets::choose_inline(ui, "Measure", &mut interval, &INTERVALS));
+        ui.add_space(4.0);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             widgets::card(ui, |ui| {
                 for finding in health::check(
@@ -135,25 +128,31 @@ impl App {
                 ) {
                     let colors = theme::palette(ui);
                     // A word carries the meaning, never the colour alone.
-                    let (color, word) = match finding.severity {
-                        Severity::Warning => (colors.warning, "Attention"),
-                        Severity::Info => (colors.accent_text, "Tip"),
-                        Severity::Good => (colors.success, "Healthy"),
+                    let (color, icon, word) = match finding.severity {
+                        Severity::Warning => (colors.warning, icons::WARNING, "Attention"),
+                        Severity::Info => (colors.accent_text, icons::TIP, "Tip"),
+                        Severity::Good => (colors.success, icons::GOOD, "Healthy"),
                     };
-                    ui.horizontal_wrapped(|ui| {
-                        widgets::dot(ui, color);
-                        ui.label(RichText::new(word).color(color));
-                        ui.label(&finding.text);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(icon).font(theme::icon(20.0)).color(color));
+                        ui.label(RichText::new(word).font(theme::semibold(14.0)).color(color));
                         let button = match &finding.fix {
                             Some(Fix::BrowseAvailable) => "Browse Available".into(),
                             Some(Fix::Start(name)) => format!("Start {name}"),
                             Some(Fix::FreeCache) => Action::FreeCache.label().into(),
                             Some(Fix::Settings) => Action::SharedSettings.label().into(),
-                            None => return,
+                            None => String::new(),
                         };
-                        if ui.add_enabled(self.busy.is_none(), egui::Button::new(button)).clicked() {
-                            fix = finding.fix.clone();
-                        }
+                        widgets::right_aligned(ui, |ui| {
+                            if !button.is_empty()
+                                && ui.add_enabled(self.busy.is_none(), egui::Button::new(button)).clicked()
+                            {
+                                fix = finding.fix.clone();
+                            }
+                            // What is left of the line is for the text, which starts at the left again.
+                            let layout = Layout::left_to_right(Align::Center).with_main_wrap(true);
+                            ui.with_layout(layout, |ui| ui.label(&finding.text));
+                        });
                     });
                 }
             });
@@ -234,7 +233,7 @@ impl App {
             let swap = if vm.swap_total == 0 {
                 "No swap is configured".into()
             } else {
-                format!("Swap: {:.0}% of {} used", vm.swap_percent(), size(vm.swap_total))
+                format!("{:.0}% of {} swap", vm.swap_percent(), size(vm.swap_total))
             };
             tile(&mut columns[2], "Uptime", &format::duration(vm.uptime), |ui| {
                 ui.add_space(6.0 + ui.spacing().item_spacing.y);

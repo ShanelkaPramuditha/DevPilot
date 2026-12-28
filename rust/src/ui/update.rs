@@ -40,7 +40,7 @@ impl App {
         widgets::card(ui, |ui| {
             widgets::right_aligned(ui, |ui| {
                 dismiss = ui.button("Later").clicked();
-                open = widgets::primary_button(ui, "What's New...", true).clicked();
+                open = widgets::primary_button(ui, "", "What's New...", "", true).clicked();
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.label(text));
             });
         });
@@ -102,7 +102,7 @@ impl UpdateDialog {
     pub fn show(mut self: Box<Self>, app: &mut App, ctx: &egui::Context) -> Option<Dialog> {
         let setup = self.release.setup(updates::ARCHITECTURE).filter(|_| self.kind != InstallKind::Portable).cloned();
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("update")).show(ctx, |ui| {
+        let modal = widgets::dialog(ctx, egui::Id::unique("update")).show(ctx, |ui| {
             ui.set_width(560.0);
             let version = self.release.version.to_string();
             ui.label(RichText::new(format!("DevPilot {version} is available")).font(theme::semibold(18.0)));
@@ -151,7 +151,7 @@ impl UpdateDialog {
                         self.error = platform::open(&self.release.page).err().unwrap_or_default();
                     }
                     let text = if setup.is_some() { "Update Now" } else { "Download" };
-                    if widgets::primary_button(ui, text, !app.is_working()).clicked() {
+                    if widgets::primary_button(ui, "", text, "", !app.is_working()).clicked() {
                         if setup.is_some() {
                             self.start(app, ctx);
                         } else {

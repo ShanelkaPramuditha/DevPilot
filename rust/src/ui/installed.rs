@@ -1,45 +1,62 @@
 //! The Installed page: the distributions and what can be done with them.
 
-use eframe::egui::{Button, Key, Modifiers, RichText, ScrollArea, Ui};
+use eframe::egui::{Key, Modifiers, ScrollArea, Ui};
 
 use super::actions::Action;
-use super::widgets::Sort;
-use super::{App, Installed, theme, widgets};
+use super::widgets::{Badge, Item};
+use super::{App, Installed, Page, icons, theme, widgets};
 use crate::core::format;
 use crate::wsl::Distro;
 
-const COLUMNS: [(&str, f32); 5] =
-    [("Name", 3.0), ("State", 1.4), ("WSL version", 1.2), ("Disk file", 1.2), ("Location", 4.0)];
+/// The order of the list.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Order {
+    /// As WSL lists them: the default one first.
+    #[default]
+    Wsl,
+    Name,
+    Running,
+    Size,
+}
+
+const ORDERS: [(Order, &str); 4] = [
+    (Order::Wsl, "Default first"),
+    (Order::Name, "Name"),
+    (Order::Running, "Running first"),
+    (Order::Size, "Largest first"),
+];
 
 impl App {
     pub(super) fn installed_page(&mut self, ui: &mut Ui) {
         match &self.installed {
-            Installed::Loading => return widgets::placeholder(ui, "Looking for distributions...", ""),
+            Installed::Loading => return widgets::placeholder(ui, "", "Looking for distributions...", ""),
             Installed::NoWsl => {
                 let text = "Windows can install it for you. You choose a Linux distribution afterwards.";
-                widgets::placeholder(ui, "WSL is not installed", text);
+                widgets::placeholder(ui, icons::CUBE, "WSL is not installed", text);
                 let idle = self.busy.is_none();
-                let install = ui.vertical_centered(|ui| widgets::primary_button(ui, "Install WSL...", idle).clicked());
+                let install = ui.vertical_centered(|ui| {
+                    widgets::primary_button(ui, icons::DOWNLOAD, "Install WSL...", "", idle).clicked()
+                });
                 if install.inner {
                     self.request(&ui.ctx().clone(), Action::InstallWsl);
                 }
                 return;
             }
-            Installed::Failed(error) => return widgets::placeholder(ui, "The distributions could not be read", error),
+            Installed::Failed(error) => {
+                return widgets::placeholder(ui, icons::WARNING, "The distributions could not be read", error);
+            }
             Installed::Ready(list) if list.is_empty() => {
-                widgets::placeholder(
-                    ui,
-                    "No distributions yet",
-                    "Choose one on the Available page to install it, or import a backup.",
-                );
-                let mut request = None;
+                let text = "Add a Linux distribution, or import a backup of one.";
+                widgets::placeholder(ui, icons::CUBE, "No distributions yet", text);
+                let (mut add, mut import) = (false, false);
                 ui.vertical_centered(|ui| {
-                    if ui.button("Import...").clicked() {
-                        request = Some(Action::Import);
-                    }
+                    add = widgets::primary_button(ui, icons::PLUS, "Add Distribution", "", true).clicked();
+                    import = widgets::icon_button(ui, icons::IMPORT, "Import...", "", true).clicked();
                 });
-                if let Some(action) = request {
-                    self.request(&ui.ctx().clone(), action);
+                if add {
+                    self.open_page(&ui.ctx().clone(), Page::Available);
+                } else if import {
+                    self.request(&ui.ctx().clone(), Action::Import);
                 }
                 return;
             }
@@ -47,76 +64,43 @@ impl App {
         }
 
         let mut request = None;
-        ui.horizontal_wrapped(|ui| {
-            if let Some(distro) = self.selected_distro() {
-                let (buttons, more): (Vec<_>, Vec<_>) = Action::all(distro).into_iter().partition(Action::has_button);
-                for action in buttons {
-                    let enabled = self.can_run(&action);
-                    let clicked = match action {
-                        Action::Terminal(_) => widgets::primary_button(ui, action.label(), enabled).clicked(),
-                        _ => ui.add_enabled(enabled, Button::new(action.label())).clicked(),
-                    };
-                    if clicked {
-                        request = Some(action);
-                    }
-                }
-                ui.menu_button("More", |ui| self.menu(ui, more, &mut request));
-            }
-            ui.menu_button("WSL", |ui| self.menu(ui, Action::general().into(), &mut request));
-        });
+        let mut add = false;
+        let mut order = self.installed_sort;
+        widgets::toolbar(
+            ui,
+            |ui| {
+                widgets::choose_inline(ui, "Sort by", &mut order, &ORDERS);
+            },
+            |ui| {
+                add = widgets::primary_button(ui, icons::PLUS, "Add Distribution", "", true).clicked();
+                ui.menu_button("Manage WSL", |ui| self.menu(ui, Action::general().into(), &mut request));
+            },
+        );
 
         let mut select = None;
-        let mut sort = self.installed_sort;
-        widgets::card(ui, |ui| {
-            widgets::sort_header(ui, &COLUMNS, &mut sort);
-            ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for distro in self.distros() {
-                    let colors = theme::palette(ui);
-                    let state = if distro.running { "Running" } else { "Stopped" };
-                    let label = format!(
-                        "{}, {}, WSL {}{}",
-                        distro.name,
-                        state.to_lowercase(),
-                        distro.version,
-                        if distro.is_default { ", default" } else { "" }
-                    );
-                    let selected = self.selected.as_ref() == Some(&distro.name);
-                    let row = widgets::table_row(ui, &label, &COLUMNS, selected, |ui, column| match column {
-                        0 => {
-                            widgets::text(ui, &distro.name);
-                            if distro.is_default {
-                                widgets::text(ui, RichText::new("default").size(12.0).color(colors.accent_text));
-                            }
-                        }
-                        1 => {
-                            let color = if distro.running { colors.success } else { colors.muted };
-                            widgets::dot(ui, color);
-                            widgets::text(ui, RichText::new(state).color(color));
-                        }
-                        2 => widgets::text(ui, distro.version.to_string()),
-                        3 => widgets::text(ui, format::size(distro.disk_bytes)),
-                        _ => widgets::text(
-                            ui,
-                            RichText::new(distro.location.as_deref().unwrap_or("—")).color(colors.secondary),
-                        ),
-                    });
-
-                    if row.clicked() || row.secondary_clicked() {
-                        select = Some(distro.name.clone());
-                    }
-                    if row.double_clicked() {
-                        request = Some(Action::Terminal(distro.name.clone()));
-                    }
-                    row.context_menu(|ui| self.menu(ui, Action::all(distro), &mut request));
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            for distro in self.distros() {
+                let row = self.distro_item(ui, distro, &mut request);
+                if row.clicked() || row.secondary_clicked() {
+                    select = Some(distro.name.clone());
                 }
-            });
+                if row.double_clicked() {
+                    request = Some(Action::Terminal(distro.name.clone()));
+                }
+                row.context_menu(|ui| self.menu(ui, Action::all(distro), &mut request));
+            }
         });
 
-        if sort != self.installed_sort {
-            self.installed_sort = sort;
+        if add {
+            self.open_page(&ui.ctx().clone(), Page::Available);
+            return;
+        }
+        if order != self.installed_sort {
+            self.installed_sort = order;
+            // The order of WSL is not remembered, so it is read again.
+            self.list(&ui.ctx().clone());
             if let Installed::Ready(distros) = &mut self.installed {
-                super::installed::sort(distros, sort);
+                sort(distros, order);
             }
         }
         self.arrow_keys(ui);
@@ -131,11 +115,71 @@ impl App {
         }
     }
 
+    fn distro_item(&self, ui: &mut Ui, distro: &Distro, request: &mut Option<Action>) -> eframe::egui::Response {
+        let colors = theme::palette(ui);
+        let (state, color) = if distro.running { ("Running", colors.success) } else { ("Stopped", colors.muted) };
+        let label = format!(
+            "{}, {}, WSL {}{}",
+            distro.name,
+            state.to_lowercase(),
+            distro.version,
+            if distro.is_default { ", default" } else { "" }
+        );
+        let mut chips = vec![(state, color)];
+        if distro.is_default {
+            chips.push(("Default", colors.accent_text));
+        }
+        let mut detail = vec![format!("WSL {}", distro.version)];
+        if distro.disk_bytes.is_some() {
+            detail.push(format!("{} on disk", format::size(distro.disk_bytes)));
+        }
+        detail.extend(distro.location.clone());
+
+        let item = Item {
+            label: &label,
+            selected: self.selected.as_ref() == Some(&distro.name),
+            badge: Badge::Letter(&distro.name, widgets::distro_color(&distro.name)),
+            title: &distro.name,
+            chips: &chips,
+            detail: &detail.join(" · "),
+        };
+        let wide = ui.available_width() > 760.0;
+        let (buttons, more): (Vec<_>, Vec<_>) = Action::all(distro).into_iter().partition(|action| {
+            // Without room for these they are in the menu.
+            action.has_button() && (wide || !matches!(action, Action::VsCode(_) | Action::Files(_)))
+        });
+        widgets::item(ui, &item, |ui| {
+            widgets::more_menu(ui, &format!("More actions for {}", distro.name), |ui| self.menu(ui, more, request));
+            for action in buttons.into_iter().rev() {
+                let (icon, enabled) = (action.icon(), self.can_run(&action));
+                let clicked = match action {
+                    Action::Terminal(_) => {
+                        let name = format!("Open Terminal in {}", distro.name);
+                        widgets::primary_button(ui, icon, "Terminal", &name, enabled).clicked()
+                    }
+                    Action::Start(_) | Action::Stop(_) => {
+                        let name = format!("{} {}", action.label(), distro.name);
+                        widgets::icon_button(ui, icon, action.label(), &name, enabled).clicked()
+                    }
+                    _ => {
+                        let name = format!("{} ({})", action.label(), distro.name);
+                        widgets::icon_button(ui, icon, "", &name, enabled).clicked()
+                    }
+                };
+                if clicked {
+                    *request = Some(action);
+                }
+            }
+        })
+    }
+
     fn menu(&self, ui: &mut Ui, actions: Vec<Action>, request: &mut Option<Action>) {
         for action in actions {
-            if ui.add_enabled(self.can_run(&action), Button::new(action.label())).clicked() {
+            if matches!(action, Action::Unregister(_)) {
+                ui.separator();
+            }
+            if widgets::menu_item(ui, action.icon(), action.label(), self.can_run(&action)) {
                 *request = Some(action);
-                ui.close();
             }
         }
     }
@@ -177,18 +221,13 @@ impl App {
     }
 }
 
-/// Sorts by a column of the table.
-pub(super) fn sort(distros: &mut [Distro], sort: Sort) {
+/// Puts distributions, which come in the order of WSL, in another one.
+pub(super) fn sort(distros: &mut [Distro], order: Order) {
     let name = |d: &Distro| d.name.to_lowercase();
-    match sort.column {
-        None => return,
-        Some(0) => distros.sort_by_key(name),
-        Some(1) => distros.sort_by_key(|d| (!d.running, name(d))),
-        Some(2) => distros.sort_by_key(|d| (d.version, name(d))),
-        Some(3) => distros.sort_by_key(|d| (d.disk_bytes, name(d))),
-        Some(_) => distros.sort_by_key(|d| (d.location.clone(), name(d))),
-    }
-    if sort.descending {
-        distros.reverse();
+    match order {
+        Order::Wsl => {}
+        Order::Name => distros.sort_by_key(name),
+        Order::Running => distros.sort_by_key(|d| (!d.running, name(d))),
+        Order::Size => distros.sort_by_key(|d| (std::cmp::Reverse(d.disk_bytes), name(d))),
     }
 }

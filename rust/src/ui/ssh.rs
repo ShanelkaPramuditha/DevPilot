@@ -2,16 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Button, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{self, ScrollArea, TextEdit, Ui};
 
 use super::copies::{browse_field, field, form};
-use super::{App, Dialog, Message, theme, widgets};
+use super::widgets::{Badge, Item};
+use super::{App, Dialog, Message, icons, widgets};
 use crate::platform::{self, Pick};
 use crate::ssh::config::{Document, Edit, FORWARD_AGENT, HOST_NAME, Host, IDENTITY_FILE, PORT, PROXY_JUMP, USER};
 use crate::ssh::{self, client};
-
-const COLUMNS: [(&str, f32); 6] =
-    [("Host", 2.4), ("Address", 2.4), ("User", 1.2), ("Port", 0.7), ("Key file", 2.2), ("Jump host", 1.2)];
 
 /// "" is ssh's own default.
 const FORWARD: [(&str, &str); 3] = [("", "Default (no)"), ("yes", "Yes"), ("no", "No")];
@@ -43,13 +41,13 @@ enum HostAction {
 }
 
 impl HostAction {
-    const ALL: [(HostAction, &str); 6] = [
-        (HostAction::Connect, "Connect"),
-        (HostAction::Test, "Test Connection"),
-        (HostAction::Copy, "Copy Command"),
-        (HostAction::Edit, "Edit..."),
-        (HostAction::Duplicate, "Duplicate..."),
-        (HostAction::Delete, "Delete..."),
+    const ALL: [(HostAction, &'static str, &'static str); 6] = [
+        (HostAction::Connect, icons::CONNECT, "Connect"),
+        (HostAction::Test, icons::CHECK, "Test Connection"),
+        (HostAction::Copy, icons::COPY, "Copy Command"),
+        (HostAction::Edit, icons::EDIT, "Edit..."),
+        (HostAction::Duplicate, icons::PLUS, "Duplicate..."),
+        (HostAction::Delete, icons::TRASH, "Delete..."),
     ];
 
     fn can(self, host: &Host) -> bool {
@@ -61,6 +59,44 @@ impl HostAction {
             HostAction::Delete => true,
         }
     }
+}
+
+/// What can be done with the config file.
+enum FileChoice {
+    Edit,
+    Other,
+    Default,
+}
+
+fn menu(ui: &mut Ui, host: &Host, chosen: &mut Option<(HostAction, Host)>) {
+    for (action, icon, text) in HostAction::ALL {
+        if widgets::menu_item(ui, icon, text, action.can(host)) {
+            *chosen = Some((action, host.clone()));
+        }
+    }
+}
+
+/// "dev@10.0.0.1:2222 · key ~/.ssh/work · through bastion"
+fn describe(host: &Host) -> String {
+    let mut text = match (host.value(USER), host.value(HOST_NAME)) {
+        ("", address) => address.to_string(),
+        (user, "") => format!("as {user}"),
+        (user, address) => format!("{user}@{address}"),
+    };
+    if !host.value(PORT).is_empty() {
+        text += &format!(":{}", host.value(PORT));
+    }
+    let mut parts = vec![text];
+    for (keyword, word) in [(IDENTITY_FILE, "key"), (PROXY_JUMP, "through")] {
+        if !host.value(keyword).is_empty() {
+            parts.push(format!("{word} {}", host.value(keyword)));
+        }
+    }
+    if !host.other.is_empty() {
+        parts.push(format!("{} more option{}", host.other.len(), if host.other.len() == 1 { "" } else { "s" }));
+    }
+    parts.retain(|part| !part.is_empty());
+    parts.join(" · ")
 }
 
 impl App {
@@ -90,16 +126,26 @@ impl App {
     }
 
     pub(super) fn ssh_page(&mut self, ui: &mut Ui) {
-        self.config_file(ui);
+        let mut file = None;
+        if !matches!(self.ssh.hosts, Some(Ok(_))) {
+            self.file_menu(ui, &mut file);
+            if let Some(file) = file {
+                return self.choose_file(ui.ctx(), file);
+            }
+        }
 
         let hosts = match &self.ssh.hosts {
             Some(Ok(hosts)) => hosts,
-            Some(Err(error)) => return widgets::placeholder(ui, "The SSH config file could not be read", error),
+            Some(Err(error)) => {
+                return widgets::placeholder(ui, icons::WARNING, "The SSH config file could not be read", error);
+            }
             None => {
                 let path = self.ssh_config();
                 let text = format!("DevPilot looked for {}. Create it, or choose the file you use.", path.display());
-                widgets::placeholder(ui, "There is no SSH config file here yet", &text);
-                let create = ui.vertical_centered(|ui| widgets::primary_button(ui, "Create File", true).clicked());
+                widgets::placeholder(ui, icons::WINDOW, "There is no SSH config file here yet", &text);
+                let create = ui.vertical_centered(|ui| {
+                    widgets::primary_button(ui, icons::PLUS, "Create File", "", true).clicked()
+                });
                 if create.inner {
                     let empty = Document::parse("# SSH client configuration. Hosts are added below.\n");
                     match ssh::save(&path, &empty) {
@@ -115,68 +161,61 @@ impl App {
         let mut chosen = None;
         let mut add = false;
         let mut search = self.ssh.search.clone();
-        let selected = self.ssh.selected.as_ref().and_then(|(block, names)| {
-            let mut same = hosts.iter().filter(|host| host.patterns == *names);
-            same.clone().find(|host| host.block == *block).or(same.next())
-        });
-        let selected = selected.or(hosts.first());
-        ui.horizontal_wrapped(|ui| {
-            for (action, text) in HostAction::ALL.into_iter().filter(|_| selected.is_some()) {
-                let enabled = selected.is_some_and(|host| action.can(host));
-                let clicked = match action {
-                    HostAction::Connect => widgets::primary_button(ui, text, enabled).clicked(),
-                    _ => ui.add_enabled(enabled, Button::new(text)).clicked(),
-                };
-                if clicked {
-                    chosen = selected.map(|host| (action, host.clone()));
-                }
-            }
-            add = ui.button("Add Host...").clicked();
-            ui.add(TextEdit::singleline(&mut search).hint_text("Search hosts").desired_width(180.0));
-        });
+        widgets::toolbar(
+            ui,
+            |ui| drop(ui.add(TextEdit::singleline(&mut search).hint_text("Search hosts").desired_width(260.0))),
+            |ui| {
+                add = widgets::primary_button(ui, icons::PLUS, "Add Host...", "", true).clicked();
+                self.file_menu(ui, &mut file);
+            },
+        );
+        if !self.ssh.includes.is_empty() {
+            let files = self.ssh.includes.join(", ");
+            ui.weak(format!("Your config file also includes {files}. Those hosts work, but are not listed here."));
+        }
 
         let mut select = None;
         if hosts.is_empty() {
             let text =
                 "Add a host to connect with a short name, like ssh web, instead of typing addresses and options.";
-            widgets::placeholder(ui, "No hosts yet", text);
+            widgets::placeholder(ui, icons::WINDOW, "No hosts yet", text);
         } else {
-            widgets::card(ui, |ui| {
-                widgets::table_header(ui, &COLUMNS);
-                ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    let shown: Vec<_> = hosts.iter().filter(|host| host.matches(&search)).collect();
-                    if shown.is_empty() {
-                        ui.weak("No host matches your search.");
-                    }
-                    for host in shown {
-                        let is_selected = selected.is_some_and(|selected| selected.block == host.block);
-                        let title = host.title();
-                        let row = widgets::table_row(ui, &title, &COLUMNS, is_selected, |ui, column| {
-                            let keyword = [HOST_NAME, HOST_NAME, USER, PORT, IDENTITY_FILE, PROXY_JUMP][column];
-                            let secondary = theme::palette(ui).secondary;
-                            match (column, host.value(keyword)) {
-                                (0, _) => widgets::text(ui, &title),
-                                (_, "") => widgets::text(ui, RichText::new("—").color(secondary)),
-                                (_, value) => widgets::text(ui, RichText::new(value).color(secondary)),
-                            }
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                let shown: Vec<_> = hosts.iter().filter(|host| host.matches(&search)).collect();
+                if shown.is_empty() {
+                    widgets::placeholder(ui, icons::SEARCH, "No host matches your search", "");
+                }
+                for host in shown {
+                    let title = host.title();
+                    let is_this = |(block, names): &(usize, String)| *block == host.block && *names == host.patterns;
+                    let item = Item {
+                        label: &title,
+                        selected: self.ssh.selected.as_ref().is_some_and(is_this),
+                        badge: Badge::Icon(if host.alias().is_some() { icons::WINDOW } else { icons::GEAR }),
+                        title: &title,
+                        chips: &[],
+                        detail: &describe(host),
+                    };
+                    let row = widgets::item(ui, &item, |ui| {
+                        widgets::more_menu(ui, &format!("More actions for {title}"), |ui| {
+                            menu(ui, host, &mut chosen);
                         });
-                        if row.clicked() || row.secondary_clicked() {
-                            select = Some((host.block, host.patterns.clone()));
-                        }
-                        if row.double_clicked() && HostAction::Connect.can(host) {
-                            chosen = Some((HostAction::Connect, host.clone()));
-                        }
-                        row.context_menu(|ui| {
-                            for (action, text) in HostAction::ALL {
-                                if ui.add_enabled(action.can(host), Button::new(text)).clicked() {
-                                    chosen = Some((action, host.clone()));
-                                    ui.close();
-                                }
+                        if host.alias().is_some() {
+                            let enabled = HostAction::Connect.can(host);
+                            let name = format!("Connect to {title}");
+                            if widgets::primary_button(ui, icons::CONNECT, "Connect", &name, enabled).clicked() {
+                                chosen = Some((HostAction::Connect, host.clone()));
                             }
-                        });
+                        }
+                    });
+                    if row.clicked() || row.secondary_clicked() {
+                        select = Some((host.block, host.patterns.clone()));
                     }
-                });
+                    if row.double_clicked() && HostAction::Connect.can(host) {
+                        chosen = Some((HostAction::Connect, host.clone()));
+                    }
+                    row.context_menu(|ui| menu(ui, host, &mut chosen));
+                }
             });
         }
 
@@ -187,37 +226,46 @@ impl App {
         if add {
             self.add_host();
         }
+        if let Some(file) = file {
+            self.choose_file(ui.ctx(), file);
+        }
         if let Some((action, host)) = chosen {
             self.run_host_action(ui.ctx(), action, host);
         }
     }
 
     /// Which file is shown, and choosing another one.
-    fn config_file(&mut self, ui: &mut Ui) {
+    fn file_menu(&self, ui: &mut Ui, choice: &mut Option<FileChoice>) {
         let path = self.ssh_config();
         let is_default = self.settings.ssh_config.is_none();
-        ui.horizontal_wrapped(|ui| {
-            let mut hint =
-                if is_default { path.display().to_string() } else { format!("{} (used with ssh -F)", path.display()) };
-            if !self.ssh.includes.is_empty() {
-                hint += &format!(" · also includes {} (not listed here)", self.ssh.includes.join(", "));
+        ui.menu_button("Config File", |ui| {
+            ui.weak(format!("{}{}", path.display(), if is_default { "" } else { " (used with ssh -F)" }));
+            ui.separator();
+            if widgets::menu_item(ui, icons::EDIT, "Open in Editor", path.exists()) {
+                *choice = Some(FileChoice::Edit);
             }
-            ui.weak(hint);
-            if ui.add_enabled(path.exists(), Button::new("Open in Editor")).clicked() {
-                match platform::edit_file(&path) {
-                    Ok(()) => self.status = "Opened in the editor. Click Refresh after saving changes there.".into(),
-                    Err(error) => self.error = Some(error),
-                }
+            if widgets::menu_item(ui, icons::FOLDER, "Choose File...", true) {
+                *choice = Some(FileChoice::Other);
             }
-            if ui.button("Choose File...").clicked() {
-                self.pick(ui.ctx(), Pick::Open(platform::ANY_FILE), "Choose your SSH config file", |app, file| {
+            if !is_default && widgets::menu_item(ui, icons::REFRESH, "Use Default File", true) {
+                *choice = Some(FileChoice::Default);
+            }
+        });
+    }
+
+    fn choose_file(&mut self, ctx: &egui::Context, choice: FileChoice) {
+        match choice {
+            FileChoice::Edit => match platform::edit_file(&self.ssh_config()) {
+                Ok(()) => self.status = "Opened in the editor. Click Refresh after saving changes there.".into(),
+                Err(error) => self.error = Some(error),
+            },
+            FileChoice::Other => {
+                self.pick(ctx, Pick::Open(platform::ANY_FILE), "Choose your SSH config file", |app, file| {
                     app.use_ssh_config(Some(file));
                 });
             }
-            if !is_default && ui.button("Use Default File").clicked() {
-                self.use_ssh_config(None);
-            }
-        });
+            FileChoice::Default => self.use_ssh_config(None),
+        }
     }
 
     fn use_ssh_config(&mut self, path: Option<PathBuf>) {

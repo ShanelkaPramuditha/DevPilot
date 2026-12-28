@@ -3,27 +3,32 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{self, ScrollArea, TextEdit, Ui};
 
 use super::actions::Action;
-use super::widgets::Sort;
-use super::{App, Message, theme, widgets};
+use super::widgets::{Badge, Item};
+use super::{App, Message, icons, theme, widgets};
 use crate::core::format;
 use crate::wsl::catalog::{self, Entry};
 use crate::{http, platform};
 
-const COLUMNS: [(&str, f32); 7] = [
-    ("Distribution", 3.4),
-    ("Version", 1.2),
-    ("Publisher", 2.2),
-    ("Architecture", 1.5),
-    ("Support", 1.5),
-    ("Download", 1.2),
-    ("Status", 1.6),
-];
+/// The order of the list.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Order {
+    /// As in Microsoft's catalog.
+    #[default]
+    Catalog,
+    Name,
+    Size,
+    Status,
+}
 
-const SIZE: usize = 5;
-const STATUS: usize = 6;
+const ORDERS: [(Order, &str); 4] = [
+    (Order::Catalog, "Catalog order"),
+    (Order::Name, "Name"),
+    (Order::Size, "Smallest download"),
+    (Order::Status, "Not installed first"),
+];
 
 /// How many servers are asked at once.
 const SIZE_REQUESTS: usize = 6;
@@ -88,26 +93,12 @@ impl App {
     /// The entries in the order the user chose.
     fn sorted<'a>(&self, entries: &'a [Entry]) -> Vec<&'a Entry> {
         let mut sorted: Vec<&Entry> = entries.iter().collect();
-        let Some(column) = self.available_sort.column else {
-            return sorted;
-        };
-        match column {
-            // By number, so that 9 comes before 10.
-            1 => sorted.sort_by_cached_key(|entry| {
-                let numbers = entry.version.split(|c: char| !c.is_ascii_digit());
-                (numbers.filter_map(|number| number.parse().ok()).collect::<Vec<u64>>(), entry.version.clone())
-            }),
-            SIZE => sorted.sort_by_key(|entry| self.size_of(entry)),
-            _ => sorted.sort_by_cached_key(|entry| match column {
-                0 => entry.friendly_name.to_lowercase(),
-                2 => entry.publisher.to_lowercase(),
-                3 => architecture(entry).into(),
-                4 => entry.support.into(),
-                _ => self.status_of(entry).into(),
-            }),
-        }
-        if self.available_sort.descending {
-            sorted.reverse();
+        match self.available_sort {
+            Order::Catalog => {}
+            Order::Name => sorted.sort_by_cached_key(|entry| entry.friendly_name.to_lowercase()),
+            // Those without a known size come last.
+            Order::Size => sorted.sort_by_key(|entry| self.size_of(entry).unwrap_or(u64::MAX)),
+            Order::Status => sorted.sort_by_key(|entry| self.status_of(entry) != "Available"),
         }
         sorted
     }
@@ -123,83 +114,83 @@ impl App {
             Some(Ok(entries)) => entries,
             Some(Err(error)) if !self.catalog_loading => {
                 let text = format!("Check your internet connection and click Refresh.\n\n{error}");
-                return widgets::placeholder(ui, "The list could not be loaded", &text);
+                return widgets::placeholder(ui, icons::WARNING, "The list could not be loaded", &text);
             }
-            _ => return widgets::placeholder(ui, "Loading available distributions...", ""),
+            _ => return widgets::placeholder(ui, "", "Loading available distributions...", ""),
         };
 
         let mut request = None;
-        ui.horizontal(|ui| {
-            let input = ui.add(TextEdit::singleline(&mut search).hint_text("Search (Ctrl+F)").desired_width(280.0));
-            if focus {
-                input.request_focus();
-            }
-
-            let chosen = entries.iter().find(|entry| Some(&entry.name) == self.chosen_entry.as_ref());
-            let ready = chosen.is_some_and(|entry| self.status_of(entry) == "Available");
-            if widgets::primary_button(ui, "Install", ready).clicked() {
-                request = chosen.map(|entry| Action::Install(entry.name.clone()));
-            }
-        });
+        let mut order = self.available_sort;
+        widgets::toolbar(
+            ui,
+            |ui| {
+                let input = ui.add(TextEdit::singleline(&mut search).hint_text("Search (Ctrl+F)").desired_width(260.0));
+                if focus {
+                    input.request_focus();
+                }
+            },
+            |ui| {
+                widgets::choose_inline(ui, "Sort by", &mut order, &ORDERS);
+            },
+        );
 
         let mut chosen_entry = None;
-        let mut sort: Sort = self.available_sort;
         let wanted = search.trim().to_lowercase();
-        widgets::card(ui, |ui| {
-            widgets::sort_header(ui, &COLUMNS, &mut sort);
-            ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let mut found = false;
-                for entry in self.sorted(entries) {
-                    let status = self.status_of(entry);
-                    let size = format::size(self.size_of(entry));
-                    let texts = [
-                        entry.friendly_name.as_str(),
-                        &entry.version,
-                        &entry.publisher,
-                        architecture(entry),
-                        entry.support,
-                        &size,
-                        status,
-                    ];
-                    let matches = |text: &str| text.to_lowercase().contains(&wanted);
-                    if !matches(&entry.name) && !texts.iter().any(|text| matches(text)) {
-                        continue;
-                    }
+        let idle = self.can_run(&Action::Import);
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let mut found = false;
+            for entry in self.sorted(entries) {
+                let status = self.status_of(entry);
+                let mut detail = vec![entry.publisher.clone(), entry.version.clone(), architecture(entry).into()];
+                if let Some(size) = self.size_of(entry) {
+                    detail.push(format!("{} download", format::size(Some(size))));
+                }
+                detail.retain(|text| !text.is_empty() && text != "—");
+                let detail = detail.join(" · ");
+                let texts = [&entry.name, &entry.friendly_name, &detail, entry.support, status];
+                if !texts.iter().any(|text| text.to_lowercase().contains(&wanted)) {
+                    continue;
+                }
 
-                    found = true;
-                    let selected = self.chosen_entry.as_ref() == Some(&entry.name);
-                    let label = format!("{}, {status}", entry.friendly_name);
-                    let row = widgets::table_row(ui, &label, &COLUMNS, selected, |ui, column| {
-                        let colors = theme::palette(ui);
-                        let color = match (column, status) {
-                            (0, _) => colors.text,
-                            (STATUS, "Running" | "Installed") => colors.success,
-                            (STATUS, "Available") => colors.accent_text,
-                            (STATUS, _) => colors.muted,
-                            _ => colors.secondary,
-                        };
-                        widgets::text(ui, RichText::new(texts[column]).color(color));
-                        if column == 0 && entry.recommended {
-                            widgets::text(ui, RichText::new("recommended").size(12.0).color(colors.accent_text));
+                found = true;
+                let colors = theme::palette(ui);
+                let mut chips = vec![(entry.support, colors.muted)];
+                if entry.recommended {
+                    chips.insert(0, ("Recommended", colors.accent_text));
+                }
+                let item = Item {
+                    label: &format!("{}, {status}", entry.friendly_name),
+                    selected: self.chosen_entry.as_ref() == Some(&entry.name),
+                    badge: Badge::Letter(&entry.friendly_name, widgets::distro_color(&entry.friendly_name)),
+                    title: &entry.friendly_name,
+                    chips: &chips,
+                    detail: &detail,
+                };
+                let row = widgets::item(ui, &item, |ui| match status {
+                    "Available" => {
+                        let name = format!("Install {}", entry.friendly_name);
+                        if widgets::primary_button(ui, icons::DOWNLOAD, "Install", &name, idle).clicked() {
+                            request = Some(Action::Install(entry.name.clone()));
                         }
-                    });
-                    if row.clicked() {
-                        chosen_entry = Some(entry.name.clone());
                     }
-                    if row.double_clicked() && status == "Available" {
-                        request = Some(Action::Install(entry.name.clone()));
-                    }
+                    "Not for this PC" => widgets::chip(ui, status, colors.muted),
+                    _ => widgets::chip(ui, status, colors.success),
+                });
+                if row.clicked() {
+                    chosen_entry = Some(entry.name.clone());
                 }
+                if row.double_clicked() && status == "Available" && idle {
+                    request = Some(Action::Install(entry.name.clone()));
+                }
+            }
 
-                if !found {
-                    ui.weak("Nothing matches your search.");
-                }
-            });
+            if !found {
+                widgets::placeholder(ui, icons::SEARCH, "Nothing matches your search", "Try a shorter word.");
+            }
         });
 
         self.search = search;
-        self.available_sort = sort;
+        self.available_sort = order;
         if chosen_entry.is_some() {
             self.chosen_entry = chosen_entry;
         }

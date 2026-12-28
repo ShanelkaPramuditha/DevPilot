@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 
 use devpilot::preferences::Preferences;
 use devpilot::ui::App;
-use eframe::egui::accesskit::Role::TextInput;
+use eframe::egui::accesskit::Role::{CheckBox, TextInput};
 use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use support::{failed, ok, wsl};
 
 const LIST: &str = "  NAME      STATE           VERSION\n\
@@ -54,12 +54,16 @@ fn shows_the_installed_distributions() {
 }
 
 #[test]
-fn stop_acts_on_the_selected_distribution() {
+fn each_distribution_has_its_own_buttons() {
     let (mut harness, calls) = app(|_, _| ok(LIST));
     wait_for(&mut harness, "Ubuntu, running");
-    harness.get_by_label_contains("Ubuntu, running").click();
-    harness.step();
-    harness.get_by_label("Stop").click();
+    // Debian's menu, while Ubuntu is the selected one.
+    choose_more(&mut harness, "Debian", "Set as Default");
+    wait(&mut harness, "the command", |_| called(&calls, "--set-default Debian"));
+    wait(&mut harness, "the end of it", |h| {
+        h.query_by_label("Stop Ubuntu").is_some_and(|b| !b.accesskit_node().is_disabled())
+    });
+    harness.get_by_label("Stop Ubuntu").click();
     wait(&mut harness, "the stop command", |_| called(&calls, "--terminate Ubuntu"));
 }
 
@@ -68,13 +72,13 @@ fn restart_asks_first() {
     let (mut harness, calls) = app(|_, _| ok(LIST));
     wait_for(&mut harness, "Ubuntu, running");
 
-    harness.get_by_label("Restart").click();
+    choose_more(&mut harness, "Ubuntu", "Restart");
     wait_for(&mut harness, "Restart Ubuntu?");
     harness.get_by_label("Cancel").click();
     harness.run_steps(3);
     assert!(!called(&calls, "--terminate Ubuntu"));
 
-    harness.get_by_label("Restart").click();
+    choose_more(&mut harness, "Ubuntu", "Restart");
     wait_for(&mut harness, "Restart Ubuntu?");
     harness.get_by_label("Restart Ubuntu").click();
     wait(&mut harness, "the stop command", |_| called(&calls, "--terminate Ubuntu"));
@@ -85,7 +89,7 @@ fn a_failed_action_shows_what_wsl_said() {
     let (mut harness, _) =
         app(|args, _| if args[0] == "--terminate" { failed("Catastrophic failure") } else { ok(LIST) });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.get_by_label("Stop").click();
+    harness.get_by_label("Stop Ubuntu").click();
     wait_for(&mut harness, "Catastrophic failure");
 }
 
@@ -121,8 +125,8 @@ fn says_so_when_wsl_is_not_installed() {
     wait_for(&mut harness, "WSL is not installed");
 }
 
-fn choose_more(harness: &mut Harness, action: &str) {
-    harness.get_by_label("More").click();
+fn choose_more(harness: &mut Harness, name: &str, action: &str) {
+    harness.get_by_label(&format!("More actions for {name}")).click();
     wait_for(harness, action);
     harness.get_by_label(action).click();
     harness.run_steps(2);
@@ -132,7 +136,7 @@ fn choose_more(harness: &mut Harness, action: &str) {
 fn unregister_asks_first() {
     let (mut harness, calls) = app(|_, _| ok(LIST));
     wait_for(&mut harness, "Ubuntu, running");
-    choose_more(&mut harness, "Unregister...");
+    choose_more(&mut harness, "Ubuntu", "Unregister...");
     wait_for(&mut harness, "permanently DELETES");
     assert!(!called(&calls, "--unregister Ubuntu"));
     harness.get_by_label("Delete Ubuntu").click();
@@ -143,7 +147,7 @@ fn unregister_asks_first() {
 fn a_clone_needs_a_free_name() {
     let (mut harness, calls) = app(|_, _| ok(LIST));
     wait_for(&mut harness, "Ubuntu, running");
-    choose_more(&mut harness, "Clone...");
+    choose_more(&mut harness, "Ubuntu", "Clone...");
     let name = harness.get_by_role(TextInput);
     assert_eq!(name.value().as_deref(), Some("Ubuntu-copy"));
     name.focus();
@@ -170,7 +174,7 @@ fn mounts_are_listed_and_unmounted() {
         _ => ok(""),
     });
     wait_for(&mut harness, "Ubuntu, running");
-    choose_more(&mut harness, "Folder Mounts...");
+    choose_more(&mut harness, "Ubuntu", "Folder Mounts...");
     wait_for(&mut harness, r"C:\Work at /home/dev/work");
     harness.get_by_label(r"C:\Work at /home/dev/work").click();
     harness.run_steps(2);
@@ -193,7 +197,7 @@ fn settings_are_saved_in_the_distribution() {
         }
     });
     wait_for(&mut harness, "Ubuntu, running");
-    choose_more(&mut harness, "Settings...");
+    choose_more(&mut harness, "Ubuntu", "Settings...");
     wait_for(&mut harness, "Startup command");
     harness.get_by_label("Startup command").focus();
     harness.step();
@@ -228,9 +232,7 @@ fn a_tool_is_installed_in_a_distribution() {
     harness.get_by_label("Ubuntu").click();
 
     wait_for(&mut harness, "Git, installed");
-    harness.get_by_label("GitHub CLI, not installed").click();
-    harness.run_steps(2);
-    harness.get_by_label("Install").click();
+    harness.get_by_label("Install GitHub CLI").click();
     wait_for(&mut harness, "GitHub CLI was installed on Ubuntu.");
     wait_for(&mut harness, "Setting up gh...");
     assert!(called(&calls, "--distribution Ubuntu --user root --exec sh -s -- dev"));
@@ -238,9 +240,7 @@ fn a_tool_is_installed_in_a_distribution() {
     // Docker Engine is easily the wrong choice, so it asks first.
     harness.get_by_label("Hide").click();
     wait_for(&mut harness, "Docker, not installed");
-    harness.get_by_label("Docker, not installed").click();
-    harness.run_steps(2);
-    harness.get_by_label("Install").click();
+    harness.get_by_label("Install Docker").click();
     wait_for(&mut harness, "Install Docker Engine in Ubuntu?");
 }
 
@@ -289,7 +289,7 @@ fn remote_access_says_what_is_missing() {
     });
     wait_for(&mut harness, "Ubuntu, running");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
-    wait_for(&mut harness, "1. SSH server in the distribution");
+    wait_for(&mut harness, "Turn on the SSH server");
     wait_for(&mut harness, "Not set up");
     harness.get_by_label("Set Up SSH Server").click();
     wait_for(&mut harness, "The SSH server in Ubuntu is running on port 2022.");
@@ -303,7 +303,7 @@ fn settings_are_applied_at_once() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
     wait_for(&mut harness, "Show the sidebar as icons only");
     wait_for(&mut harness, "1 of 2 running");
-    harness.get_by_label("Show the sidebar as icons only").click();
+    harness.get_by_role_and_label(CheckBox, "Show the sidebar as icons only").click();
     wait(&mut harness, "a narrow sidebar", |h| h.query_all_by_value("WSL").next().is_none());
 
     harness.get_by_label("Check Now").scroll_to_me();
@@ -374,7 +374,7 @@ fn of_two_hosts_with_one_name_the_clicked_one_is_deleted() {
     let mut app = App::new(wsl, Some(settings), None);
     let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
     wait_for(&mut harness, "web");
-    harness.get_all_by_label("web").last().unwrap().click();
+    harness.get_all_by_label("More actions for web").last().unwrap().click();
     harness.run_steps(2);
     harness.get_by_label("Delete...").click();
     wait_for(&mut harness, "Delete web from the SSH config?");

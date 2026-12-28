@@ -75,8 +75,9 @@ impl App {
         let area = egui::Modal::default_area(egui::Id::unique("palette")).anchor(Align2::CENTER_TOP, vec2(0.0, 80.0));
         let modal = egui::Modal::new(egui::Id::unique("palette")).area(area).show(ctx, |ui| {
             ui.set_width(520.0);
-            let input =
-                TextEdit::singleline(&mut palette.query).hint_text("Type a command").desired_width(f32::INFINITY);
+            let input = TextEdit::singleline(&mut palette.query)
+                .hint_text("Search pages, actions, distributions and SSH hosts")
+                .desired_width(f32::INFINITY);
             let input = ui.add(input);
             input.request_focus();
             if input.changed() {

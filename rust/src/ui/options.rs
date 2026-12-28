@@ -1,8 +1,9 @@
 //! The Settings page: how DevPilot itself behaves. Every change is saved and applied at once.
 
-use eframe::egui::{self, ComboBox, RichText, ScrollArea, ThemePreference, Ui};
+use eframe::egui::{self, RichText, ScrollArea, ThemePreference, Ui};
 
-use super::{App, Page, theme, widgets};
+use super::widgets::{choose, switch};
+use super::{App, Page, icons, theme, widgets};
 use crate::platform::{self, InstallKind};
 use crate::preferences::StartupWindow;
 use crate::updates;
@@ -18,25 +19,12 @@ const SHORTCUTS: [(&str, &str); 8] = [
     ("Escape", "Close a dialog"),
 ];
 
-/// A choice from a list. Returns true when it changed.
-fn choose<T: PartialEq + Clone>(ui: &mut Ui, label: &str, value: &mut T, choices: &[(T, &str)]) -> bool {
-    let before = value.clone();
-    ui.horizontal(|ui| {
-        let label = ui.label(label);
-        let shown = choices.iter().find(|(choice, _)| choice == value).map_or("", |(_, text)| text);
-        let list = ComboBox::from_id_salt(label.id).width(260.0).selected_text(shown).show_ui(ui, |ui| {
-            for (choice, text) in choices {
-                ui.selectable_value(value, choice.clone(), *text);
-            }
-        });
-        list.response.labelled_by(label.id);
-    });
-    *value != before
-}
-
-fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+fn section(ui: &mut Ui, icon: &str, title: &str, add: impl FnOnce(&mut Ui)) {
     widgets::card(ui, |ui| {
-        ui.label(RichText::new(title).font(theme::semibold(16.0)));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(icon).font(theme::icon(20.0)).color(theme::palette(ui).accent_text));
+            ui.label(RichText::new(title).font(theme::semibold(16.0)));
+        });
         add(ui);
     });
 }
@@ -51,11 +39,11 @@ impl App {
     pub(super) fn settings_page(&mut self, ui: &mut Ui) {
         let mut changed = false;
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            section(ui, "Startup", |ui| changed |= self.startup_options(ui));
-            section(ui, "Window", |ui| changed |= self.window_options(ui));
-            section(ui, "Remote access", |ui| self.keep_awake_option(ui));
-            section(ui, "Updates", |ui| changed |= self.update_options(ui));
-            section(ui, "Keyboard shortcuts", |ui| {
+            section(ui, icons::POWER, "Startup", |ui| changed |= self.startup_options(ui));
+            section(ui, icons::SIDEBAR, "Look and behaviour", |ui| changed |= self.window_options(ui));
+            section(ui, icons::GLOBE, "Remote access", |ui| self.keep_awake_option(ui));
+            section(ui, icons::UPDATE, "Updates", |ui| changed |= self.update_options(ui));
+            section(ui, icons::KEYBOARD, "Keyboard shortcuts", |ui| {
                 egui::Grid::new("shortcuts").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
                     for (keys, text) in SHORTCUTS {
                         ui.strong(keys);
@@ -64,7 +52,7 @@ impl App {
                     }
                 });
             });
-            section(ui, "Your settings", |ui| self.settings_file(ui));
+            section(ui, icons::GEAR, "Your settings", |ui| self.settings_file(ui));
         });
         if changed {
             self.save_settings();
@@ -73,10 +61,10 @@ impl App {
 
     fn startup_options(&mut self, ui: &mut Ui) -> bool {
         let mut with_windows = *self.starts_with_windows.get_or_insert_with(platform::starts_with_windows);
-        if ui.checkbox(&mut with_windows, "Start DevPilot when I sign in to Windows").changed() {
+        let hint = "Useful with remote access: distributions you keep running are started too.";
+        if switch(ui, &mut with_windows, "Start DevPilot when I sign in to Windows", hint) {
             self.set_starts_with_windows(with_windows);
         }
-        ui.weak("Useful with remote access: distributions you keep running are started too.");
         let windows = [
             (StartupWindow::Hidden, "Hidden in the notification area"),
             (StartupWindow::Minimized, "Minimized on the taskbar"),
@@ -112,7 +100,7 @@ impl App {
             ui.ctx().set_theme(self.settings.theme);
             changed = true;
         }
-        changed |= ui.checkbox(&mut self.settings.narrow_sidebar, "Show the sidebar as icons only").changed();
+        changed |= switch(ui, &mut self.settings.narrow_sidebar, "Show the sidebar as icons only", "");
 
         let minimize = [(false, "Minimize to the taskbar"), (true, "Hide in the notification area")];
         let close = [(false, "Exit DevPilot"), (true, "Keep running in the notification area")];
@@ -126,7 +114,7 @@ impl App {
         );
 
         let text = "Tell me when long tasks finish while I'm in another app";
-        changed |= ui.checkbox(&mut self.settings.notify, text).changed();
+        changed |= switch(ui, &mut self.settings.notify, text, "");
         changed | tray
     }
 
@@ -151,14 +139,13 @@ impl App {
             ui.colored_label(theme::palette(ui).accent_text, text);
         }
 
-        let mut changed = ui.checkbox(&mut self.settings.check_updates, "Check for updates automatically").changed();
-        ui.weak("When DevPilot starts and while it runs, at most every 12 hours. You choose whether to install.");
+        let hint = "At most every 12 hours. You choose whether to install.";
+        let mut changed = switch(ui, &mut self.settings.check_updates, "Check for updates automatically", hint);
         let text = "Include pre-releases (beta versions and release candidates)";
         if current.is_pre_release() {
-            let option = ui.add_enabled(false, egui::Checkbox::new(&mut true, text));
-            option.on_disabled_hover_text("Always on while a pre-release is installed.");
+            ui.add_enabled_ui(false, |ui| switch(ui, &mut true, text, "Always on while a pre-release is installed."));
         } else {
-            changed |= ui.checkbox(&mut self.settings.pre_releases, text).changed();
+            changed |= switch(ui, &mut self.settings.pre_releases, text, "");
         }
         changed
     }

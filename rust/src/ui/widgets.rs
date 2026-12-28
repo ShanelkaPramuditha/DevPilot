@@ -1,13 +1,15 @@
 //! Small pieces the pages share.
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontId, Label, Layout, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
-    UiBuilder, WidgetInfo, pos2, vec2,
+    self, Align, Align2, Button, Color32, ComboBox, FontId, Label, Layout, Rect, Response, RichText, Role, Sense,
+    Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
-use super::theme;
+use super::{icons, theme};
 
 const ROW_HEIGHT: f32 = 38.0;
+const RADIUS: f32 = 8.0;
+const CARD_RADIUS: f32 = 12.0;
 
 /// A row that starts at the right edge. Only as high as a button: the layout alone would take all
 /// of the free height.
@@ -20,32 +22,289 @@ pub fn right_aligned<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::In
 /// `narrow` leaves only the icon.
 pub fn nav_item(ui: &mut Ui, icon: &str, text: &str, badge: &str, selected: bool, narrow: bool) -> Response {
     let colors = theme::palette(ui);
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     response.widget_info(|| WidgetInfo::selected(accesskit_role(), true, selected, text));
-    fill_row(ui, rect, &response, selected);
-    if selected {
-        let bar = Rect::from_center_size(rect.left_center() + vec2(2.0, 0.0), vec2(3.0, 16.0));
-        ui.painter().rect_filled(bar, 2.0, colors.accent);
-    }
+    let fill = match (selected, response.hovered()) {
+        (true, _) => colors.accent.gamma_multiply(0.14),
+        (false, true) => colors.hover,
+        (false, false) => Color32::TRANSPARENT,
+    };
+    ui.painter().rect_filled(rect, RADIUS, fill);
+    focus_ring(ui, rect, &response);
 
     let painter = ui.painter();
-    let icon = if theme::has_icons() { icon } else { "" };
-    let mut left = rect.left_center() + vec2(14.0, 0.0);
+    let color = if selected { colors.accent_text } else { colors.secondary };
     if narrow {
-        // Without the icon font, the first letters have to do.
-        let (text, font) =
-            if icon.is_empty() { (&text[..2], FontId::proportional(14.0)) } else { (icon, theme::icon(16.0)) };
-        painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, font, colors.text);
+        painter.text(rect.center(), Align2::CENTER_CENTER, icon, theme::icon(20.0), color);
         return response;
     }
+    let mut left = rect.left_center() + vec2(12.0, 0.0);
     if !icon.is_empty() {
-        painter.text(left, egui::Align2::LEFT_CENTER, icon, theme::icon(15.0), colors.secondary);
-        left.x += 26.0;
+        painter.text(left, Align2::LEFT_CENTER, icon, theme::icon(18.0), color);
+        left.x += 28.0;
     }
-    painter.text(left, egui::Align2::LEFT_CENTER, text, FontId::proportional(14.0), colors.text);
-    let right = rect.right_center() - vec2(10.0, 0.0);
-    painter.text(right, egui::Align2::RIGHT_CENTER, badge, FontId::proportional(12.0), colors.muted);
+    let (font, color) =
+        if selected { (theme::semibold(14.0), color) } else { (FontId::proportional(14.0), colors.text) };
+    painter.text(left, Align2::LEFT_CENTER, text, font, color);
+    let right = rect.right_center() - vec2(12.0, 0.0);
+    painter.text(right, Align2::RIGHT_CENTER, badge, FontId::proportional(12.0), colors.muted);
     response
+}
+
+/// The picture at the start of an `Item`.
+pub enum Badge<'a> {
+    /// The first letter of a name, on the colour of what it belongs to.
+    Letter(&'a str, Color32),
+    Icon(&'a str),
+}
+
+/// One thing in a list, with what can be done with it at the right.
+pub struct Item<'a> {
+    /// What a screen reader says.
+    pub label: &'a str,
+    pub selected: bool,
+    pub badge: Badge<'a>,
+    pub title: &'a str,
+    /// Short words beside the title, each in its colour.
+    pub chips: &'a [(&'a str, Color32)],
+    pub detail: &'a str,
+}
+
+/// Draws an item as a card. `actions` come from the right edge inwards.
+pub fn item(ui: &mut Ui, item: &Item, actions: impl FnOnce(&mut Ui)) -> Response {
+    let colors = theme::palette(ui);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(accesskit_role(), true, item.selected, item.label));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+
+    // Also while the pointer is over one of the actions.
+    let hovered = response.enabled() && ui.rect_contains_pointer(rect);
+    let border = if item.selected { colors.accent } else { colors.stroke };
+    ui.painter().rect_filled(rect, CARD_RADIUS, if hovered { colors.hover } else { colors.card });
+    ui.painter().rect_stroke(rect, CARD_RADIUS, Stroke::new(1.0, border), StrokeKind::Inside);
+    focus_ring(ui, rect, &response);
+
+    let inner = rect.shrink2(vec2(14.0, 10.0));
+    let badge = Rect::from_center_size(pos2(inner.left() + 20.0, inner.center().y), vec2(40.0, 40.0));
+    draw_badge(ui, badge, &item.badge);
+
+    let layout = Layout::right_to_left(Align::Center);
+    let mut right = ui.new_child(UiBuilder::new().id_salt(response.id).max_rect(inner).layout(layout));
+    actions(&mut right);
+    let end = right.min_rect().left() - 12.0;
+
+    let text = Rect::from_min_max(pos2(badge.right() + 14.0, inner.top() + 1.0), pos2(end, inner.bottom() - 1.0));
+    let (title, detail) = text.split_top_bottom_at_fraction(0.54);
+    cell_ui(ui, title, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let chips: f32 = item.chips.iter().map(|(text, _)| 24.0 + 6.5 * text.chars().count() as f32).sum();
+        ui.scope(|ui| {
+            ui.set_max_width((ui.available_width() - chips).max(60.0));
+            let title = RichText::new(item.title).font(theme::semibold(15.0)).color(colors.text);
+            ui.add(Label::new(title).truncate().selectable(false));
+        });
+        for (text, color) in item.chips {
+            chip(ui, text, *color);
+        }
+    });
+    cell_ui(ui, detail, |ui| self::text(ui, RichText::new(item.detail).size(13.0).color(colors.secondary)));
+    response
+}
+
+fn draw_badge(ui: &Ui, rect: Rect, badge: &Badge) {
+    let colors = theme::palette(ui);
+    let (fill, text, font, color) = match badge {
+        Badge::Letter(name, color) => {
+            (*color, name.chars().take(1).collect::<String>().to_uppercase(), theme::semibold(19.0), Color32::WHITE)
+        }
+        Badge::Icon(icon) => {
+            (colors.accent.gamma_multiply(0.14), icon.to_string(), theme::icon(21.0), colors.accent_text)
+        }
+    };
+    ui.painter().rect_filled(rect, CARD_RADIUS, fill);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, font, color);
+}
+
+/// A window over the page, which has to be answered first.
+pub fn dialog(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
+    let style = ctx.global_style();
+    egui::Modal::new(id).frame(egui::Frame::popup(&style).corner_radius(14).inner_margin(22))
+}
+
+/// A word on a light patch of its colour.
+pub fn chip(ui: &mut Ui, text: &str, color: Color32) {
+    let galley = ui.painter().layout_no_wrap(text.into(), FontId::proportional(12.0), color);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 16.0, 20.0), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    ui.painter().rect_filled(rect, 10.0, color.gamma_multiply(0.13));
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
+}
+
+/// A button with a picture. `name` is what a screen reader says, when the text needs its surroundings
+/// to be understood; empty for the text itself.
+pub fn icon_button(ui: &mut Ui, icon: &str, text: &str, name: &str, enabled: bool) -> Response {
+    labelled_button(ui, icon, text, name, enabled, false)
+}
+
+/// The button most people want: white on the accent colour.
+pub fn primary_button(ui: &mut Ui, icon: &str, text: &str, name: &str, enabled: bool) -> Response {
+    labelled_button(ui, icon, text, name, enabled, true)
+}
+
+fn labelled_button(ui: &mut Ui, icon: &str, text: &str, name: &str, enabled: bool, primary: bool) -> Response {
+    let primary = primary && enabled;
+    let paint = |text: RichText| if primary { text.color(Color32::WHITE) } else { text };
+    let icon_text = paint(RichText::new(icon).font(theme::icon(16.0)));
+    let words = paint(RichText::new(text));
+    let button = match (icon.is_empty(), text.is_empty()) {
+        (true, _) => Button::new(words),
+        (_, true) => Button::new(icon_text),
+        _ => Button::new((icon_text, words)),
+    };
+    let fill = theme::palette(ui).accent_button;
+    let response = ui.add_enabled(enabled, if primary { button.fill(fill).stroke(Stroke::NONE) } else { button });
+    let name = if name.is_empty() { text } else { name };
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+    if text.is_empty() { response.on_hover_text(name) } else { response }
+}
+
+/// A button with three dots that opens a menu.
+pub fn more_menu(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui)) {
+    let button = ui.menu_button(RichText::new(icons::MORE).font(theme::icon(18.0)), add).response;
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    button.on_hover_text(name);
+}
+
+/// An entry of a menu. Returns true when it is chosen, and closes the menu.
+pub fn menu_item(ui: &mut Ui, icon: &str, text: &str, enabled: bool) -> bool {
+    // An empty picture keeps the texts of a menu in line.
+    let icon = RichText::new(if icon.is_empty() { " " } else { icon }).font(theme::icon(16.0));
+    let response = ui.add_enabled(enabled, Button::new((icon, text)).frame_when_inactive(false));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, text));
+    if response.clicked() {
+        ui.close();
+    }
+    response.clicked()
+}
+
+/// An option that is on or off: what it does at the left, a switch at the right. The whole row can be
+/// clicked. Returns true when it changed.
+pub fn switch(ui: &mut Ui, on: &mut bool, title: &str, hint: &str) -> bool {
+    const SIZE: egui::Vec2 = vec2(40.0, 22.0);
+    let colors = theme::palette(ui);
+    let row = ui.vertical(|ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add_space(if hint.is_empty() { 6.0 } else { 4.0 });
+        ui.scope(|ui| {
+            ui.set_max_width(ui.available_width() - SIZE.x - 24.0);
+            ui.add(Label::new(title).selectable(false));
+            if !hint.is_empty() {
+                ui.add(Label::new(RichText::new(hint).size(13.0).weak()).selectable(false));
+            }
+        });
+        ui.add_space(4.0);
+    });
+    let rect = row.response.rect;
+    let mut response = ui.interact(rect, ui.make_persistent_id(("switch", title)), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, *on, title));
+
+    let area = Rect::from_center_size(pos2(rect.right() - SIZE.x / 2.0, rect.center().y), SIZE);
+    let position = ui.ctx().animate_bool(response.id, *on);
+    let (fill, knob) = if *on { (colors.accent_button, Color32::WHITE) } else { (colors.card, colors.muted) };
+    let border = if *on { colors.accent_button } else { colors.muted };
+    ui.painter().rect(area, SIZE.y / 2.0, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+    let center = pos2(egui::lerp(area.left() + 11.0..=area.right() - 11.0, position), area.center().y);
+    ui.painter().circle_filled(center, 7.0, knob);
+    focus_ring(ui, rect.expand(4.0), &response);
+    response.changed()
+}
+
+/// A choice from a list, with its title at the left. Returns true when it changed.
+pub fn choose<T: PartialEq + Clone>(ui: &mut Ui, title: &str, value: &mut T, choices: &[(T, &str)]) -> bool {
+    let before = value.clone();
+    ui.horizontal(|ui| {
+        let label = ui.label(title);
+        right_aligned(ui, |ui| choices_box(ui, title, 260.0, value, choices).labelled_by(label.id));
+    });
+    *value != before
+}
+
+/// `choose` in a line with other things, which may also run from the right.
+pub fn choose_inline<T: PartialEq + Clone>(ui: &mut Ui, title: &str, value: &mut T, choices: &[(T, &str)]) -> bool {
+    let before = value.clone();
+    if ui.layout().prefer_right_to_left() {
+        let list = choices_box(ui, title, 170.0, value, choices);
+        let label = ui.weak(title);
+        list.labelled_by(label.id);
+    } else {
+        let label = ui.weak(title);
+        choices_box(ui, title, 170.0, value, choices).labelled_by(label.id);
+    }
+    *value != before
+}
+
+fn choices_box<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    title: &str,
+    width: f32,
+    value: &mut T,
+    choices: &[(T, &str)],
+) -> Response {
+    let shown = choices.iter().find(|(choice, _)| choice == value).map_or("", |(_, text)| text);
+    let list = ComboBox::from_id_salt(title).width(width).selected_text(shown).show_ui(ui, |ui| {
+        for (choice, text) in choices {
+            ui.selectable_value(value, choice.clone(), *text);
+        }
+    });
+    list.response
+}
+
+/// The colour people know a distribution by.
+pub fn distro_color(name: &str) -> Color32 {
+    const KNOWN: [(&str, u32); 14] = [
+        ("ubuntu", 0xD9480F),
+        ("debian", 0xA80030),
+        ("fedora", 0x3C6EB4),
+        ("suse", 0x4B7F1E),
+        ("sles", 0x4B7F1E),
+        ("arch", 0x0F7CB0),
+        ("kali", 0x2B62C9),
+        ("alpine", 0x0D597F),
+        ("oracle", 0xB23A26),
+        ("alma", 0x1C5FA8),
+        ("rocky", 0x0B7A55),
+        ("centos", 0x7A2E7E),
+        ("redhat", 0xC40000),
+        ("docker", 0x1C6FD1),
+    ];
+    let name = name.to_lowercase();
+    let known = KNOWN.iter().find(|(word, _)| name.contains(word));
+    let [_, r, g, b] = known.map_or(0x5B6478, |(_, color)| *color).to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+/// A page's own controls: some at the left, others at the right.
+pub fn toolbar(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        left(ui);
+        right_aligned(ui, right);
+    });
+    ui.add_space(4.0);
+}
+
+fn focus_ring(ui: &Ui, rect: Rect, response: &Response) {
+    if response.has_focus() {
+        let ring = Stroke::new(2.0, theme::palette(ui).accent);
+        ui.painter().rect_stroke(rect, CARD_RADIUS, ring, StrokeKind::Inside);
+    }
 }
 
 fn accesskit_role() -> egui::accesskit::Role {
@@ -59,35 +318,6 @@ pub fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
     for ((title, _), cell) in columns.iter().zip(cells(rect, columns)) {
         let text = RichText::new(*title).size(12.0).color(color);
         cell_ui(ui, cell, |ui| ui.add(Label::new(text).truncate().selectable(false)));
-    }
-}
-
-/// The column a table is sorted by; none keeps the order it came in.
-#[derive(Clone, Copy, Default, PartialEq)]
-pub struct Sort {
-    pub column: Option<usize>,
-    pub descending: bool,
-}
-
-/// `table_header` whose titles sort the table; a second click turns the order around.
-pub fn sort_header(ui: &mut Ui, columns: &[(&str, f32)], sort: &mut Sort) {
-    let color = theme::palette(ui).muted;
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-    for (index, ((title, _), cell)) in columns.iter().zip(cells(rect, columns)).enumerate() {
-        let sorted = sort.column == Some(index);
-        let mark = match (sorted, sort.descending) {
-            (false, _) => "",
-            (true, false) => " \u{23F6}",
-            (true, true) => " \u{23F7}",
-        };
-        let text = RichText::new(format!("{title}{mark}")).size(12.0).color(color);
-        let clicked = cell_ui(ui, cell, |ui| {
-            let label = ui.add(Label::new(text).truncate().selectable(false).sense(Sense::click()));
-            label.on_hover_text(format!("Sort by {}", title.to_lowercase())).clicked()
-        });
-        if clicked {
-            *sort = Sort { column: Some(index), descending: sorted && !sort.descending };
-        }
     }
 }
 
@@ -122,10 +352,8 @@ fn fill_row(ui: &Ui, rect: Rect, response: &Response, selected: bool) {
         (false, true) => colors.hover,
         (false, false) => Color32::TRANSPARENT,
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
-    if response.has_focus() {
-        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, colors.accent), StrokeKind::Inside);
-    }
+    ui.painter().rect_filled(rect, RADIUS, fill);
+    focus_ring(ui, rect, response);
 }
 
 /// Splits a row by the columns' shares of the width.
@@ -153,21 +381,13 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
         .fill(colors.card)
         .stroke(Stroke::new(1.0, colors.stroke))
-        .corner_radius(8)
-        .inner_margin(12)
+        .corner_radius(CARD_RADIUS)
+        .inner_margin(16)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
         })
         .inner
-}
-
-/// The button most people want: white on the accent colour.
-pub fn primary_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    let colors = theme::palette(ui);
-    let label = if enabled { RichText::new(text).color(Color32::WHITE) } else { RichText::new(text) };
-    let button = egui::Button::new(label);
-    ui.add_enabled(enabled, if enabled { button.fill(colors.accent_button) } else { button })
 }
 
 pub fn dot(ui: &mut Ui, color: Color32) {
@@ -183,11 +403,26 @@ pub fn meter(ui: &mut Ui, percent: f64, color: Color32) {
     ui.painter().rect_filled(filled, 3.0, color);
 }
 
-/// A message in place of a page's content.
-pub fn placeholder(ui: &mut Ui, title: &str, text: &str) {
-    ui.add_space(60.0);
+/// A message in place of a page's content. Without an icon it is work in progress.
+pub fn placeholder(ui: &mut Ui, icon: &str, title: &str, text: &str) {
+    let colors = theme::palette(ui);
+    ui.add_space(70.0);
     ui.vertical_centered(|ui| {
+        if icon.is_empty() {
+            ui.add(egui::Spinner::new().size(32.0).color(colors.accent));
+        } else {
+            let (circle, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
+            ui.painter().circle_filled(circle.center(), 36.0, colors.accent.gamma_multiply(0.14));
+            ui.painter().text(circle.center(), Align2::CENTER_CENTER, icon, theme::icon(34.0), colors.accent_text);
+        }
+        ui.add_space(8.0);
         ui.label(RichText::new(title).font(theme::semibold(18.0)));
-        ui.weak(text);
+        if !text.is_empty() {
+            ui.scope(|ui| {
+                ui.set_max_width(ui.available_width().min(520.0));
+                ui.weak(text);
+            });
+        }
+        ui.add_space(8.0);
     });
 }

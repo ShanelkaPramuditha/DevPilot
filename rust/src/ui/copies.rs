@@ -132,7 +132,7 @@ impl App {
 
 /// A dialog with some fields. Returns true for the main button and false when it is closed.
 pub fn form(ctx: &egui::Context, title: &str, button: &str, error: &str, add: impl FnOnce(&mut Ui)) -> Option<bool> {
-    let modal = egui::Modal::new(egui::Id::unique("form")).show(ctx, |ui| {
+    let modal = widgets::dialog(ctx, egui::Id::unique("form")).show(ctx, |ui| {
         ui.set_width(480.0);
         ui.label(egui::RichText::new(title).font(theme::semibold(18.0)));
         add(ui);
@@ -142,7 +142,7 @@ pub fn form(ctx: &egui::Context, title: &str, button: &str, error: &str, add: im
         ui.add_space(8.0);
         widgets::right_aligned(ui, |ui| {
             let cancel = ui.button("Cancel").clicked();
-            let accept = widgets::primary_button(ui, button, true).clicked();
+            let accept = widgets::primary_button(ui, "", button, "", true).clicked();
             accept.then_some(true).or(cancel.then_some(false))
         })
         .inner

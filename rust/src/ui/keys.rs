@@ -2,17 +2,15 @@
 
 use std::path::PathBuf;
 
-use eframe::egui::{self, Button, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{self, ScrollArea, TextEdit, Ui};
 
 use super::copies::{field, form};
-use super::{App, Dialog, Message, theme, widgets};
+use super::widgets::{Badge, Item};
+use super::{App, Dialog, Message, icons, theme, widgets};
 use crate::core::format;
 use crate::platform;
 use crate::ssh::folder;
 use crate::ssh::keys::{self, Key, NewKey};
-
-const COLUMNS: [(&str, f32); 6] =
-    [("Name", 2.0), ("Type", 1.0), ("Comment", 2.2), ("Fingerprint", 2.8), ("Created", 1.1), ("ssh-agent", 1.0)];
 
 /// Where a public key goes.
 const PASTE_IT: &str = "Paste it into GitHub (Settings → SSH and GPG keys) or a server's ~/.ssh/authorized_keys.";
@@ -42,12 +40,12 @@ enum KeyAction {
 }
 
 impl KeyAction {
-    const ALL: [(KeyAction, &str); 5] = [
-        (KeyAction::Copy, "Copy Public Key"),
-        (KeyAction::AddToAgent, "Add to ssh-agent"),
-        (KeyAction::CreatePublic, "Create Public Key"),
-        (KeyAction::Show, "Show in Explorer"),
-        (KeyAction::Delete, "Delete..."),
+    const ALL: [(KeyAction, &'static str, &'static str); 5] = [
+        (KeyAction::Copy, icons::COPY, "Copy Public Key"),
+        (KeyAction::AddToAgent, icons::SHIELD, "Add to ssh-agent"),
+        (KeyAction::CreatePublic, icons::PLUS, "Create Public Key"),
+        (KeyAction::Show, icons::SHOW, "Show in Explorer"),
+        (KeyAction::Delete, icons::TRASH, "Delete..."),
     ];
 
     fn can(self, key: &Key, agent: bool) -> bool {
@@ -87,95 +85,97 @@ impl App {
 
     pub(super) fn keys_page(&mut self, ui: &mut Ui) {
         let Some(keys) = &self.keys.keys else {
-            return widgets::placeholder(ui, "Reading your keys...", "");
+            return widgets::placeholder(ui, "", "Reading your keys...", "");
         };
 
         let agent = self.keys.agent;
+        let idle = self.busy.is_none();
         let mut chosen = None;
         let mut select = None;
         let (mut generate, mut open_folder, mut enable) = (false, false, false);
-        let selected = keys.iter().find(|key| Some(&key.name) == self.keys.selected.as_ref()).or(keys.first());
-        ui.horizontal_wrapped(|ui| {
-            if let Some(key) = selected {
-                for (action, text) in KeyAction::ALL.into_iter().filter(|(action, _)| action.shown(key)) {
-                    if ui.add_enabled(action.can(key, agent.is_some()), Button::new(text)).clicked() {
-                        chosen = Some((action, key.clone()));
-                    }
+        let (title, text) = match agent {
+            Some(0) => ("ssh-agent is on", "No keys are loaded. Add one to type its passphrase only once.".to_string()),
+            Some(count) => ("ssh-agent is on", format!("{count} loaded. You type their passphrases only once.")),
+            None => ("ssh-agent is off", "Turned on, it lets you type a passphrase only once per sign-in.".into()),
+        };
+        widgets::toolbar(
+            ui,
+            |ui| {
+                let colors = theme::palette(ui);
+                widgets::dot(ui, if agent.is_some() { colors.success } else { colors.muted });
+                ui.label(title).on_hover_text(&text);
+                if agent.is_none() {
+                    let button = widgets::icon_button(ui, icons::POWER, "Turn On", "Turn On ssh-agent", idle);
+                    enable = button.on_hover_text(format!("{text} Asks for administrator rights.")).clicked();
                 }
-            }
-            generate = widgets::primary_button(ui, "Generate Key...", true).clicked();
-            open_folder = ui.button("Open Folder").clicked();
-        });
-        if let Some(problem) = selected.and_then(Key::problem) {
-            ui.colored_label(theme::palette(ui).warning, problem);
-        }
-
-        ui.horizontal_wrapped(|ui| {
-            let colors = theme::palette(ui);
-            widgets::dot(ui, if agent.is_some() { colors.success } else { colors.muted });
-            match agent {
-                Some(count) => ui
-                    .label(format!("ssh-agent is running · {count} key(s) loaded"))
-                    .on_hover_text("Keys in the agent are used without typing their passphrase again."),
-                None => {
-                    enable = ui.button("Turn On ssh-agent").on_hover_text("Asks for administrator rights").clicked();
-                    ui.weak("It lets you type each key's passphrase only once per sign-in.")
-                }
-            }
-        });
+            },
+            |ui| {
+                generate = widgets::primary_button(ui, icons::PLUS, "Generate Key...", "", true).clicked();
+                open_folder = widgets::icon_button(ui, icons::FOLDER, "Open Folder", "", true).clicked();
+            },
+        );
 
         if keys.is_empty() {
             let text = format!(
                 "Generate one to sign in to servers and GitHub without a password. It is saved in {}.",
                 folder().display()
             );
-            widgets::placeholder(ui, "No SSH keys yet", &text);
+            widgets::placeholder(ui, icons::KEY, "No SSH keys yet", &text);
         } else {
             let offset = platform::utc_offset();
-            widgets::card(ui, |ui| {
-                widgets::table_header(ui, &COLUMNS);
-                ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    for key in keys {
-                        let is_selected = selected.is_some_and(|selected| selected.name == key.name);
-                        let row = widgets::table_row(ui, &key.name, &COLUMNS, is_selected, |ui, column| {
-                            let colors = theme::palette(ui);
-                            let info =
-                                |text: fn(&keys::PublicKey) -> &String| key.info.as_ref().map_or("—", |i| text(i));
-                            let created = key.created.map_or("—".into(), |time| format::date(time, offset));
-                            let text = match column {
-                                0 => &key.name,
-                                1 => info(|info| &info.kind),
-                                2 => info(|info| &info.comment),
-                                3 => info(|info| &info.fingerprint),
-                                4 => &created,
-                                _ if key.in_agent => "Loaded",
-                                _ => "—",
-                            };
-                            let color = match column {
-                                0 if key.problem().is_some() => colors.warning,
-                                0 => colors.text,
-                                5 if key.in_agent => colors.success,
-                                _ => colors.secondary,
-                            };
-                            widgets::text(ui, RichText::new(text).color(color));
-                        });
-                        if row.clicked() || row.secondary_clicked() {
-                            select = Some(key.name.clone());
-                        }
-                        if row.double_clicked() && key.public.is_some() {
-                            chosen = Some((KeyAction::Copy, key.clone()));
-                        }
-                        row.context_menu(|ui| {
-                            for (action, text) in KeyAction::ALL.into_iter().filter(|(action, _)| action.shown(key)) {
-                                if ui.add_enabled(action.can(key, agent.is_some()), Button::new(text)).clicked() {
-                                    chosen = Some((action, key.clone()));
-                                    ui.close();
-                                }
-                            }
-                        });
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                for key in keys {
+                    let colors = theme::palette(ui);
+                    let mut chips = Vec::new();
+                    if let Some(info) = &key.info {
+                        chips.push((info.kind.as_str(), colors.muted));
                     }
-                });
+                    if key.in_agent {
+                        chips.push(("In ssh-agent", colors.success));
+                    }
+                    if key.problem().is_some() {
+                        chips.push(("Incomplete", colors.warning));
+                    }
+                    let mut detail: Vec<String> = key.problem().map(String::from).into_iter().collect();
+                    detail.extend(key.info.as_ref().map(|info| info.comment.clone()));
+                    detail.extend(key.created.map(|time| format!("created {}", format::date(time, offset))));
+                    detail.extend(key.info.as_ref().map(|info| info.fingerprint.clone()));
+                    detail.retain(|text| !text.is_empty());
+                    let item = Item {
+                        label: &key.name,
+                        selected: self.keys.selected.as_ref() == Some(&key.name),
+                        badge: Badge::Icon(icons::KEY),
+                        title: &key.name,
+                        chips: &chips,
+                        detail: &detail.join(" · "),
+                    };
+                    let mut menu = |ui: &mut Ui| {
+                        for (action, icon, text) in KeyAction::ALL.into_iter().filter(|(action, ..)| action.shown(key))
+                        {
+                            // Making a public key waits for other work.
+                            let enabled =
+                                action.can(key, agent.is_some()) && (idle || action != KeyAction::CreatePublic);
+                            if widgets::menu_item(ui, icon, text, enabled) {
+                                chosen = Some((action, key.clone()));
+                            }
+                        }
+                    };
+                    let mut copy = false;
+                    let row = widgets::item(ui, &item, |ui| {
+                        widgets::more_menu(ui, &format!("More actions for {}", key.name), &mut menu);
+                        let name = format!("Copy Public Key of {}", key.name);
+                        if key.public.is_some() {
+                            copy = widgets::icon_button(ui, icons::COPY, "Copy Public Key", &name, true).clicked();
+                        }
+                    });
+                    row.context_menu(menu);
+                    if copy || (row.double_clicked() && key.public.is_some()) {
+                        chosen = Some((KeyAction::Copy, key.clone()));
+                    }
+                    if row.clicked() || row.secondary_clicked() {
+                        select = Some(key.name.clone());
+                    }
+                }
             });
         }
 

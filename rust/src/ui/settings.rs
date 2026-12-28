@@ -114,7 +114,7 @@ impl SettingsDialog {
             None => "WSL Settings".into(),
         };
         let height = (ctx.content_rect().height() - 260.0).clamp(160.0, 520.0);
-        let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
+        let modal = widgets::dialog(ctx, egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_width(700.0);
             ui.label(RichText::new(title).font(theme::semibold(18.0)));
             ui.add_enabled_ui(idle, |ui| {
@@ -342,7 +342,7 @@ impl SettingsDialog {
                 if ui.button("Discard Changes").clicked() {
                     close = true;
                 }
-                if widgets::primary_button(ui, "Save and Close", true).clicked() {
+                if widgets::primary_button(ui, "", "Save and Close", "", true).clicked() {
                     self.closing = false;
                     self.save(app, ctx, false, true);
                 }
@@ -358,7 +358,7 @@ impl SettingsDialog {
             if ui.button("Save and Restart").clicked() {
                 self.save(app, ctx, true, false);
             }
-            if widgets::primary_button(ui, "Save", true).clicked() {
+            if widgets::primary_button(ui, "", "Save", "", true).clicked() {
                 self.save(app, ctx, false, false);
             }
             ui.weak(&self.status);

@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use eframe::egui::{self, Button, Color32, RichText, ScrollArea, Ui};
+use eframe::egui::{self, Align2, Button, Color32, Response, RichText, ScrollArea, Sense, Ui, vec2};
 
 use super::console::{Console, Job};
-use super::{App, Message, keys, theme, widgets};
+use super::{App, Message, icons, keys, theme, widgets};
 use crate::core::ini::Ini;
 use crate::platform;
 use crate::remote::network::{self, Network};
@@ -124,31 +124,43 @@ impl App {
         self.remote.console.show(ui);
 
         if self.own_distros().next().is_none() {
-            return widgets::placeholder(ui, "Install a distribution first", "Choose one on the Available page.");
+            return widgets::placeholder(
+                ui,
+                icons::CUBE,
+                "Install a distribution first",
+                "Choose one on the Available page.",
+            );
         }
 
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.remote_steps(ui));
+    }
+
+    fn remote_steps(&mut self, ui: &mut Ui) {
         self.remote_options(ui);
         let Some(distro) = self.remote.distro.clone() else {
             return;
         };
         let access = match &self.remote.access {
             Some(Ok(access)) => access,
-            Some(Err(error)) => return widgets::placeholder(ui, &format!("{distro} could not be read"), error),
+            Some(Err(error)) => {
+                return widgets::placeholder(ui, icons::WARNING, &format!("{distro} could not be read"), error);
+            }
             None => {
                 let text = "This starts the distribution, and asks Windows about its network.";
-                return widgets::placeholder(ui, &format!("Checking {distro}..."), text);
+                return widgets::placeholder(ui, "", &format!("Checking {distro}..."), text);
             }
         };
 
         let idle = !self.remote.loading && !self.remote.console.is_running();
         let mut step = None;
         let mut copied = None;
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.add_enabled_ui(idle, |ui| {
-                widgets::card(ui, |ui| ssh_step(ui, access, &mut step));
-                widgets::card(ui, |ui| network_step(ui, access, &mut step, &mut copied));
-                widgets::card(ui, |ui| tailscale_step(ui, access, &mut step, &mut copied));
-            });
+        if self.distros().iter().any(|d| d.name == distro && !d.running) {
+            ui.weak(format!("{distro} is stopped now. This is how it was when it was last checked."));
+        }
+        ui.add_enabled_ui(idle, |ui| {
+            widgets::card(ui, |ui| ssh_step(ui, access, &mut step));
+            widgets::card(ui, |ui| network_step(ui, access, &mut step, &mut copied));
+            widgets::card(ui, |ui| tailscale_step(ui, access, &mut step, &mut copied));
         });
         if let Some(command) = copied {
             self.status = format!("Copied: {command}");
@@ -178,12 +190,12 @@ impl App {
             self.load_remote(ui.ctx());
         }
 
-        ui.horizontal_wrapped(|ui| {
+        widgets::card(ui, |ui| {
             if let Some(distro) = distro {
                 let mut keep = self.settings.keep_running.contains(&distro);
-                let hint = "WSL stops idle distributions. DevPilot keeps this one running, also after DevPilot starts \
-                            with Windows.";
-                if ui.checkbox(&mut keep, "Keep it running for remote access").on_hover_text(hint).changed() {
+                let title = format!("Keep {distro} running");
+                let hint = "WSL stops idle distributions. DevPilot starts this one and keeps it running.";
+                if widgets::switch(ui, &mut keep, &title, hint) {
                     self.keep_running(ui.ctx(), distro, keep);
                 }
             }
@@ -200,18 +212,19 @@ impl App {
                         format!("{total} remote session{plural} in {} · this PC stays awake", names.join(", ")),
                     ),
                 };
-                widgets::dot(ui, color);
-                ui.label(RichText::new(text).color(colors.secondary));
+                ui.horizontal(|ui| {
+                    widgets::dot(ui, color);
+                    ui.label(RichText::new(text).color(colors.secondary));
+                });
             }
         });
     }
 
     /// The same option is on the Settings page.
     pub(super) fn keep_awake_option(&mut self, ui: &mut Ui) {
-        let hint = "While an SSH or Tailscale SSH session is open, Windows does not sleep on its idle timer. The screen can \
-                    still turn off, and closing the lid still sleeps. Checked every 30 seconds.";
-        let option = ui.checkbox(&mut self.settings.keep_awake, "Keep this PC awake while someone is connected");
-        if option.on_hover_text(hint).changed() {
+        let hint = "Windows does not sleep while an SSH session is open. The screen can still turn off, and closing the \
+                    lid still sleeps.";
+        if widgets::switch(ui, &mut self.settings.keep_awake, "Stay awake while someone is connected", hint) {
             self.save_settings();
             self.update_keep_awake(ui.ctx());
         }
@@ -366,12 +379,21 @@ impl App {
     }
 }
 
-/// The title of a step with its state below it.
-fn heading(ui: &mut Ui, title: &str, color: Color32, state: &str) {
-    ui.label(RichText::new(title).font(theme::semibold(16.0)));
-    ui.horizontal_wrapped(|ui| {
-        widgets::dot(ui, color);
-        ui.label(state);
+/// The number, title and state of a step. The number turns into a check mark when it is done.
+fn heading(ui: &mut Ui, number: &str, title: &str, color: Color32, state: &str) {
+    let colors = theme::palette(ui);
+    ui.horizontal(|ui| {
+        let (circle, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+        let done = color == colors.success;
+        let (text, font) = if done { (icons::CHECK, theme::icon(19.0)) } else { (number, theme::semibold(16.0)) };
+        ui.painter().circle_filled(circle.center(), 18.0, color.gamma_multiply(0.15));
+        ui.painter().text(circle.center(), Align2::CENTER_CENTER, text, font, color);
+        ui.add_space(4.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new(title).font(theme::semibold(16.0)));
+            ui.label(RichText::new(state).size(13.0).color(color));
+        });
     });
 }
 
@@ -387,14 +409,14 @@ fn ssh_step(ui: &mut Ui, access: &Access, step: &mut Option<Step>) {
         ),
         _ => (colors.success, format!("Running on port {SSH_PORT} · log in as {}", status.user)),
     };
-    heading(ui, "1. SSH server in the distribution", color, &state);
+    heading(ui, "1", "Turn on the SSH server", color, &state);
     ui.weak(
         "Other computers connect with SSH. Sign in with your Linux user's password, or allow your SSH keys to log in \
          without one.",
     );
     ui.horizontal_wrapped(|ui| {
         let text = if status.ssh_installed { "Repair and Restart" } else { "Set Up SSH Server" };
-        if widgets::primary_button(ui, text, true).clicked() {
+        if step_button(ui, text, !status.ssh_running).clicked() {
             *step = Some(Step::SetUpSsh);
         }
         let hint = "Let the public keys on this PC (SSH Keys page) log in without a password";
@@ -423,7 +445,7 @@ fn network_step(ui: &mut Ui, access: &Access, step: &mut Option<Step>, copied: &
         }
         (_, Some(greeting)) => (colors.success, format!("Ready: answers on {host}:{port} ({greeting})")),
     };
-    heading(ui, "2. Computers on the same network", color, &state);
+    heading(ui, "2", "Let computers on your network connect", color, &state);
     ui.weak(if access.mirrored {
         format!("WSL shares the network of Windows (mirrored), so a firewall rule for port {port} is enough.")
     } else {
@@ -438,7 +460,7 @@ fn network_step(ui: &mut Ui, access: &Access, step: &mut Option<Step>, copied: &
     }
     ui.horizontal_wrapped(|ui| {
         let text = if allowed { "Allow Again" } else { "Allow from My Network" };
-        if widgets::primary_button(ui, text, true).on_hover_text("Asks for administrator rights").clicked() {
+        if step_button(ui, text, !allowed).on_hover_text("Asks for administrator rights").clicked() {
             *step = Some(Step::AllowNetwork);
         }
         if !public.is_empty() && ui.button("Make Private").clicked() {
@@ -472,13 +494,13 @@ fn tailscale_step(ui: &mut Ui, access: &Access, step: &mut Option<Step>, copied:
         let state = status.tailscale_state.as_deref().unwrap_or("stopped");
         (colors.warning, format!("Installed, not signed in ({state})"))
     };
-    heading(ui, "3. Computers on other networks, from anywhere", color, &state);
+    heading(ui, "3", "Connect from anywhere (optional)", color, &state);
     ui.weak(
         "Tailscale connects your devices into a private network over the internet, without opening ports on your router. \
          Install it on the other computer and sign in with the same account; Tailscale SSH then needs no keys or passwords.",
     );
     let text = if connected { "Sign In Again" } else { "Set Up Tailscale" };
-    if widgets::primary_button(ui, text, true).on_hover_text("Opens a terminal window").clicked() {
+    if step_button(ui, text, !connected).on_hover_text("Opens a terminal window").clicked() {
         *step = Some(Step::Tailscale);
     }
     if connected {
@@ -491,10 +513,15 @@ fn tailscale_step(ui: &mut Ui, access: &Access, step: &mut Option<Step>, copied:
     }
 }
 
+/// The accent colour is for what is still to do.
+fn step_button(ui: &mut Ui, text: &str, to_do: bool) -> Response {
+    if to_do { widgets::primary_button(ui, "", text, "", true) } else { widgets::icon_button(ui, "", text, "", true) }
+}
+
 /// A command for the other computer, with a button that copies it.
 fn command(ui: &mut Ui, command: String, label: &str, copied: &mut Option<String>) {
     ui.horizontal_wrapped(|ui| {
-        let clicked = ui.button("Copy").clicked();
+        let clicked = widgets::icon_button(ui, icons::COPY, "", &format!("Copy {command}"), true).clicked();
         ui.monospace(&command);
         ui.weak(label);
         if clicked {
