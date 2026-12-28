@@ -28,7 +28,15 @@ public partial class MainWindow
 
     private void InitializeUpdates()
     {
-        _updateTimer.Tick += async (_, _) => await CheckForUpdatesInBackgroundAsync();
+        _updateTimer.Tick += async (_, _) =>
+        {
+            if (_wslInstalled)
+            {
+                await CheckForWslUpdateAsync();
+            }
+
+            await CheckForUpdatesInBackgroundAsync();
+        };
         _updateTimer.Start();
     }
 

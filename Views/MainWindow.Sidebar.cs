@@ -130,18 +130,22 @@ public partial class MainWindow
 
     private Version? _wslVersion;
     private Version? _latestWslVersion;
-    private bool _wslUpdateChecked;
+    private bool _checkingWslUpdate;
 
-    /// <summary>Looks up the latest WSL once per run (GitHub limits anonymous requests).</summary>
+    /// <summary>
+    /// Looks up the latest WSL once per run (GitHub limits anonymous requests). When that fails,
+    /// for example offline, the next refresh or hourly check tries again.
+    /// </summary>
     private async Task CheckForWslUpdateAsync()
     {
-        if (_wslUpdateChecked)
+        if (_checkingWslUpdate || _latestWslVersion is not null)
         {
             return;
         }
 
-        _wslUpdateChecked = true;
+        _checkingWslUpdate = true;
         _latestWslVersion = await WslUpdateCheck.GetLatestAsync();
+        _checkingWslUpdate = false;
         ShowWslUpdateState();
     }
 
