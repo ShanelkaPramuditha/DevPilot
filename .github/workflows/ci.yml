@@ -56,6 +56,36 @@ jobs:
           path: TestResults
           if-no-files-found: ignore
 
+  # The Rust version in development (rust/). It is not part of a release yet; the program is
+  # attached to the workflow run for testing.
+  rust:
+    name: Rust version
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Lint (warnings as errors)
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --locked --release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: devpilot-rust-x64
+          path: rust/target/release/devpilot.exe
+          retention-days: 14
+          if-no-files-found: error
+
   # Builds the same installers as a release (versioned 0.0.0-ci.<run>), so problems
   # with publishing or the installer script show up before tagging. The installers
   # are attached to the workflow run for testing.

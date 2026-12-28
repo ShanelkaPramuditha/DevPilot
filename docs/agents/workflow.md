@@ -23,6 +23,14 @@ The app and its tests target `net10.0-windows` with WPF, so the tests run only o
 
 Views have no automated tests. Put logic in `Core`, `Models` or `Services`, where `tests/` can reach it, and give the user a short list of steps to try for whatever is left in the UI.
 
+The Rust version has its own checks, run in `rust/`. They all work on Linux too:
+
+```bash
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
 ## Finish
 
 1. Run the checks above.

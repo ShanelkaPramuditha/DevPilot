@@ -160,6 +160,7 @@ Views/
   WindowAttention.cs         Flashes the taskbar button
   Dialogs/                   AddMount, CommandPalette, GenerateKey, Mounts, Settings (WSL and distribution), SshHost, Update
 tests/                       xUnit tests (DevPilot.Tests.csproj); folders mirror the app
+rust/                        A lighter version in Rust, in development and not released (see rust/README.md)
 ```
 
 ## Conventions
@@ -203,7 +204,7 @@ On Arch Linux, installing or updating a tool also updates the distribution's oth
 
 | Workflow | Runs on | Does |
 |---|---|---|
-| `.github/workflows/ci.yml` | Every push to `main` and every pull request | Checks formatting, builds with warnings as errors, runs the tests, then builds the x64 and ARM64 installers (attached to the run for 14 days) |
+| `.github/workflows/ci.yml` | Every push to `main` and every pull request | Checks formatting, builds with warnings as errors, runs the tests, then builds the x64 and ARM64 installers (attached to the run for 14 days); checks, tests and builds the Rust version |
 | `.github/workflows/release.yml` | Pushing a `v*.*.*` tag | Tests, builds the installers and portable zips for x64 and ARM64, and publishes a GitHub Release |
 
 **To release a version** (full guide, version rules and checklists: [RELEASING.md](RELEASING.md)):

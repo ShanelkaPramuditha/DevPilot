@@ -22,3 +22,6 @@ TestResults/
 
 # Release build output (publish folders, installers, zips)
 artifacts/
+
+# Rust build output
+rust/target/

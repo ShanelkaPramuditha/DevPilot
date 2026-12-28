@@ -13,8 +13,8 @@
     <ApplicationIcon>Assets\DevPilot.ico</ApplicationIcon>
 
     <!-- The project sits at the repository root (so `dotnet run` / `dotnet watch` work there);
-         keep the tests, installer script and build output out of the app. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);tests\**;installer\**;artifacts\**</DefaultItemExcludes>
+         keep the tests, installer script, Rust version and build output out of the app. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests\**;installer\**;rust\**;artifacts\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

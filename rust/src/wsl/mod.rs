@@ -1,0 +1,207 @@
+//! Everything that talks to wsl.exe or reads WSL data.
+
+pub mod catalog;
+pub mod health;
+pub mod names;
+mod process;
+pub mod usage;
+
+use std::thread;
+use std::time::Duration;
+
+pub use process::{SystemRunner, decode, program};
+
+use crate::platform;
+
+/// What a finished wsl.exe run returned.
+pub struct Output {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Output {
+    fn succeeded(&self) -> bool {
+        self.code == Some(0)
+    }
+
+    /// The program's own words when it failed.
+    fn check(self) -> Result<String, String> {
+        if self.succeeded() {
+            return Ok(self.stdout);
+        }
+
+        let message = format!("{}\n{}", self.stdout.trim(), self.stderr.trim());
+        Err(match (message.trim(), self.code) {
+            ("", Some(code)) => format!("wsl.exe exited with code {code}."),
+            ("", None) => "wsl.exe was stopped.".into(),
+            (text, _) => text.into(),
+        })
+    }
+}
+
+/// Asks a program that was left running for its exit code; `None` while it still runs.
+pub type Background = Box<dyn FnMut() -> Option<i32> + Send>;
+
+/// Runs wsl.exe. The tests replace it, so they need neither Windows nor WSL.
+pub trait Runner: Send + Sync {
+    /// Runs wsl.exe hidden and waits for it. Without a timeout it waits as long as it takes.
+    fn run(&self, args: &[&str], stdin: Option<&str>, timeout: Option<Duration>) -> Result<Output, String>;
+
+    /// Starts wsl.exe hidden and leaves it running.
+    fn start(&self, args: &[&str]) -> Result<Background, String>;
+}
+
+/// A distribution registered with WSL.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Distro {
+    pub name: String,
+    pub running: bool,
+    /// The WSL version it uses: 1 or 2.
+    pub version: u8,
+    pub is_default: bool,
+    /// Folder that holds its files.
+    pub location: Option<String>,
+    /// Size of its virtual disk file.
+    pub disk_bytes: Option<u64>,
+}
+
+/// The commands DevPilot gives to wsl.exe. They block, so call them from a worker thread.
+pub struct Wsl {
+    runner: Box<dyn Runner>,
+}
+
+impl Wsl {
+    pub fn new(runner: Box<dyn Runner>) -> Self {
+        Self { runner }
+    }
+
+    /// Whether WSL itself is installed: Windows 11 has a wsl.exe even when it is not.
+    pub fn is_installed(&self) -> bool {
+        // "--version" is unknown to the older WSL that is part of Windows.
+        ["--version", "--status"].iter().any(|arg| {
+            let timeout = Some(Duration::from_secs(15));
+            self.runner.run(&[arg], None, timeout).is_ok_and(|output| output.succeeded())
+        })
+    }
+
+    /// The installed distributions; empty when there are none.
+    pub fn list(&self) -> Result<Vec<Distro>, String> {
+        let timeout = Some(Duration::from_secs(30));
+        let output = self.runner.run(&["--list", "--verbose"], None, timeout)?;
+        if !output.succeeded() {
+            // wsl.exe reports an error when nothing is installed.
+            return Ok(Vec::new());
+        }
+
+        let rows = parse_list(&output.stdout);
+
+        // The state is translated on some systems; the names of the running ones are not.
+        const KNOWN: [&str; 5] = ["Running", "Stopped", "Installing", "Uninstalling", "Converting"];
+        let running = if rows.iter().all(|(_, state)| KNOWN.contains(&state.as_str())) {
+            None
+        } else {
+            Some(self.runner.run(&["--list", "--running", "--quiet"], None, timeout)?.stdout)
+        };
+
+        Ok(rows
+            .into_iter()
+            .map(|(mut distro, state)| {
+                distro.running = match &running {
+                    Some(names) => names.lines().any(|name| name.trim().eq_ignore_ascii_case(&distro.name)),
+                    None => state == "Running",
+                };
+                let storage = platform::storage(&distro.name);
+                Distro { location: storage.location, disk_bytes: storage.disk_bytes, ..distro }
+            })
+            .collect())
+    }
+
+    /// Name and friendly name of the distributions WSL offers to install.
+    pub fn online(&self) -> Result<Vec<(String, String)>, String> {
+        let timeout = Some(Duration::from_secs(60));
+        let text = self.runner.run(&["--list", "--online"], None, timeout)?.check()?;
+
+        // The table starts at the first line with columns separated by several spaces;
+        // the introduction above it has none.
+        let is_header = |line: &str| {
+            let name = line.split(' ').next().unwrap_or_default();
+            !name.is_empty() && line[name.len()..].starts_with("  ") && !line[name.len()..].trim().is_empty()
+        };
+        Ok(lines(&text)
+            .skip_while(|line| !is_header(line))
+            .skip(1)
+            .filter_map(|line| line.trim().split_once(char::is_whitespace))
+            .map(|(name, friendly)| (name.to_string(), friendly.trim().to_string()))
+            .collect())
+    }
+
+    pub fn stop(&self, distro: &str) -> Result<(), String> {
+        self.command(&["--terminate", distro])
+    }
+
+    pub fn set_default(&self, distro: &str) -> Result<(), String> {
+        self.command(&["--set-default", distro])
+    }
+
+    /// Starts a distribution without a window and returns once it runs. WSL stops a distribution
+    /// shortly after its last program exits, so a hidden "sleep infinity" keeps it running.
+    pub fn start(&self, distro: &str) -> Result<(), String> {
+        let mut exit_code = self.runner.start(&["--distribution", distro, "--exec", "sleep", "infinity"])?;
+        for _ in 0..30 {
+            thread::sleep(Duration::from_millis(500));
+            if let Some(code) = exit_code() {
+                return Err(format!("{distro} could not be started (wsl.exe exited with code {code})."));
+            }
+
+            if self.list()?.iter().any(|d| d.running && d.name.eq_ignore_ascii_case(distro)) {
+                return Ok(());
+            }
+        }
+
+        Err(format!("{distro} did not start within 15 seconds."))
+    }
+
+    pub fn restart(&self, distro: &str) -> Result<(), String> {
+        self.stop(distro)?;
+        self.start(distro)
+    }
+
+    /// Runs a shell script as root inside a distribution. It is sent on standard input, so it
+    /// needs no quoting; the arguments become $1, $2...
+    fn script(&self, distro: &str, script: &str, args: &[&str]) -> Result<String, String> {
+        let mut all = vec!["--distribution", distro, "--user", "root", "--exec", "sh", "-s", "--"];
+        all.extend(args);
+        // Linux shells need LF line endings.
+        let script = script.replace("\r\n", "\n");
+        self.runner.run(&all, Some(&script), Some(Duration::from_secs(60)))?.check()
+    }
+
+    fn command(&self, args: &[&str]) -> Result<(), String> {
+        self.runner.run(args, None, None)?.check().map(drop)
+    }
+}
+
+/// Reads the "NAME STATE VERSION" table into distributions and their state as printed.
+fn parse_list(text: &str) -> Vec<(Distro, String)> {
+    lines(text)
+        .skip(1)
+        .filter_map(|line| {
+            let line = line.trim();
+            let (is_default, line) = match line.strip_prefix('*') {
+                Some(rest) => (true, rest.trim_start()),
+                None => (false, line),
+            };
+
+            // A name has no spaces, but a translated state can: "Wird ausgeführt".
+            let (name, rest) = line.split_once(char::is_whitespace)?;
+            let (state, version) = rest.trim().rsplit_once(char::is_whitespace)?;
+            let distro = Distro { name: name.into(), version: version.parse().ok()?, is_default, ..Default::default() };
+            Some((distro, state.trim().to_string()))
+        })
+        .collect()
+}
+
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter(|line| !line.trim().is_empty())
+}
