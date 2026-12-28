@@ -8,6 +8,7 @@
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
+        KeyDown="Window_KeyDown"
         Closing="Window_Closing">
     <Window.Resources>
         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -89,7 +90,7 @@
                     ToolTip="Don't remind me about this version again"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="GitHubButton" Content="View on GitHub" Margin="0,0,8,0" Click="ViewOnGitHub_Click"/>
-                <Button x:Name="LaterButton" Content="Later" IsCancel="True" Margin="0,0,8,0" Click="Later_Click"/>
+                <Button x:Name="LaterButton" Content="Later" Margin="0,0,8,0" Click="Later_Click"/>
                 <Button x:Name="UpdateButton" Content="Update Now" Style="{StaticResource AccentButton}" IsDefault="True" Click="Update_Click"/>
             </StackPanel>
         </DockPanel>
