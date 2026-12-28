@@ -266,16 +266,14 @@ public partial class SettingsWindow : Window
 
             var definition = editor.Definition;
             string? value = editor.Get();
+            var doc = editor.IsGlobal ? _globalDoc : _distroDoc;
 
             if (!string.IsNullOrWhiteSpace(value))
             {
                 switch (definition.Kind)
                 {
-                    case SettingKind.Size when value.Trim() == "0":
-                        value = "0";
-                        break;
                     case SettingKind.Size:
-                        string? size = WslSettings.NormalizeSize(value);
+                        string? size = WslSettings.ResolveSize(value, doc.Get(definition.Section, definition.Key));
                         if (size is null)
                         {
                             problems.Add($"{definition.Label}: enter a size such as 4GB or 512MB.");
@@ -290,7 +288,6 @@ public partial class SettingsWindow : Window
                 }
             }
 
-            var doc = editor.IsGlobal ? _globalDoc : _distroDoc;
             doc.Set(definition.Section, definition.Key, value);
         }
 
