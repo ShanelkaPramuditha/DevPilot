@@ -154,7 +154,7 @@ public partial class MainWindow
     {
         bool available = _wslInstalled && WslUpdateCheck.IsUpdateAvailable(_wslVersion, _latestWslVersion);
         StatusUpdateBadge.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
-        StatusUpdateIcon.SetResourceReference(TextBlock.ForegroundProperty, available ? "Brush.Accent" : "Brush.TextSecondary");
+        StatusUpdateIcon.SetResourceReference(TextBlock.ForegroundProperty, available ? "Brush.AccentText" : "Brush.TextSecondary");
         StatusUpdateButton.ToolTip = available
             ? $"WSL {Short(_latestWslVersion!)} is available (you have {Short(_wslVersion!)}). Click to update."
             : _latestWslVersion is not null && _wslVersion is not null

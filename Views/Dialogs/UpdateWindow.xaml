@@ -17,8 +17,8 @@
         <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Padding" Value="14,6"/>
             <Setter Property="MinWidth" Value="110"/>
-            <Setter Property="Background" Value="{DynamicResource Brush.Accent}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}"/>
+            <Setter Property="Background" Value="{DynamicResource Brush.AccentButton}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Brush.AccentButton}"/>
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>

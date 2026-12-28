@@ -36,9 +36,9 @@
         </Style>
 
         <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{DynamicResource Brush.Accent}"/>
+            <Setter Property="Background" Value="{DynamicResource Brush.AccentButton}"/>
             <Setter Property="Foreground" Value="White"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Brush.AccentButton}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Padding" Value="14,6"/>
             <Setter Property="Margin" Value="0"/>
@@ -453,7 +453,7 @@
                         </Button>
                     </StackPanel>
                     <TextBlock Text="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                               Foreground="{DynamicResource Brush.Accent}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                               Foreground="{DynamicResource Brush.AccentText}" VerticalAlignment="Center" Margin="0,0,12,0"/>
                     <TextBlock x:Name="UpdateBannerText" VerticalAlignment="Center" TextWrapping="Wrap"/>
                 </DockPanel>
             </Border>
@@ -1240,7 +1240,7 @@
                                             ToolTip="Manage a different SSH config file"/>
                                 </StackPanel>
                                 <TextBlock Text="&#xE8A5;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                                           Foreground="{DynamicResource Brush.Accent}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                           Foreground="{DynamicResource Brush.AccentText}" VerticalAlignment="Center" Margin="0,0,12,0"/>
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock x:Name="SshPathText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                     <TextBlock x:Name="SshPathHint" Style="{StaticResource HintText}"/>

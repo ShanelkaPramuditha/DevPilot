@@ -487,7 +487,7 @@ public partial class MainWindow
         var (glyph, brush, label) = severity switch
         {
             Severity.Warning => ("", "Brush.WarningText", "Attention"),
-            Severity.Info => ("", "Brush.Accent", "Tip"),
+            Severity.Info => ("", "Brush.AccentText", "Tip"),
             _ => ("", "Brush.Success", "Healthy")
         };
 
