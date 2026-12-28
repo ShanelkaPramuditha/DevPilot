@@ -151,7 +151,7 @@ public static partial class RemoteAccessService
         {
             "apt-get" => "export DEBIAN_FRONTEND=noninteractive\napt-get update\napt-get install -y openssh-server",
             "dnf" => "dnf install -y openssh-server",
-            "pacman" => "pacman -Sy --noconfirm --needed openssh",
+            "pacman" => "pacman -Syu --noconfirm --needed openssh",
             "zypper" => "zypper --non-interactive install openssh-server",
             _ => throw new InvalidOperationException("This distribution has no supported package manager (apt, dnf, pacman or zypper).")
         };
@@ -221,7 +221,7 @@ public static partial class RemoteAccessService
         {
             "apt-get" => "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y curl",
             "dnf" => "dnf install -y curl",
-            "pacman" => "pacman -Sy --noconfirm --needed curl",
+            "pacman" => "pacman -Syu --noconfirm --needed curl",
             "zypper" => "zypper --non-interactive install curl",
             _ => "true"
         };

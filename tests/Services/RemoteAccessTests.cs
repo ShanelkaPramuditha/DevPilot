@@ -103,7 +103,7 @@ public class RemoteAccessTests
 
     [Theory]
     [InlineData("apt-get", "apt-get install -y openssh-server")]
-    [InlineData("pacman", "pacman -Sy --noconfirm --needed openssh")]
+    [InlineData("pacman", "pacman -Syu --noconfirm --needed openssh")]
     public void BuildSshSetupScript_InstallsAndUsesTheDevPilotPort(string packageManager, string install)
     {
         string script = RemoteAccessService.BuildSshSetupScript(packageManager);

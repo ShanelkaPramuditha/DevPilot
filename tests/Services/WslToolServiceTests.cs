@@ -89,7 +89,8 @@ public class WslToolServiceTests
 
     [Theory]
     [InlineData("dnf", ToolAction.Install, "dnf install -y git")]
-    [InlineData("pacman", ToolAction.Install, "pacman -Sy --noconfirm --needed git")]
+    [InlineData("pacman", ToolAction.Install, "pacman -Syu --noconfirm --needed git")]
+    [InlineData("pacman", ToolAction.Update, "pacman -Syu --noconfirm --needed git")]
     [InlineData("zypper", ToolAction.Update, "zypper --non-interactive update git")]
     [InlineData("apt-get", ToolAction.Update, "apt-get install -y --only-upgrade git")]
     [InlineData("apt-get", ToolAction.Uninstall, "apt-get remove -y git")]

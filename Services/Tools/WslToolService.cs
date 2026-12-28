@@ -159,6 +159,7 @@ public static partial class WslToolService
         string refresh = packageManager switch
         {
             "apt-get" => "export DEBIAN_FRONTEND=noninteractive\napt-get update\n",
+            "pacman" => "echo \"Arch Linux does not support partial upgrades, so its other packages are updated too.\"\n",
             _ => ""
         };
 
@@ -186,7 +187,11 @@ public static partial class WslToolService
                 break;
 
             case ToolAction.Uninstall:
-                script.Append(refresh.Replace("apt-get update\n", "", StringComparison.Ordinal));
+                if (packageManager == "apt-get")
+                {
+                    script.Append(refresh.Replace("apt-get update\n", "", StringComparison.Ordinal));
+                }
+
                 script.Append(CultureInvariant($"{RemoveCommand(packageManager)} {packages}{(optional is null ? "" : " " + optional)}\n"));
                 break;
         }
@@ -204,7 +209,8 @@ public static partial class WslToolService
     {
         "apt-get" => "apt-get install -y",
         "dnf" => "dnf install -y",
-        "pacman" => "pacman -Sy --noconfirm --needed",
+        // Arch does not support installing from a newer package list without upgrading the rest (-Sy).
+        "pacman" => "pacman -Syu --noconfirm --needed",
         "zypper" => "zypper --non-interactive install",
         _ => throw new InvalidOperationException($"Unsupported package manager: {pm}")
     };
@@ -213,7 +219,7 @@ public static partial class WslToolService
     {
         "apt-get" => "apt-get install -y --only-upgrade",
         "dnf" => "dnf upgrade -y",
-        "pacman" => "pacman -Sy --noconfirm",
+        "pacman" => "pacman -Syu --noconfirm --needed",
         "zypper" => "zypper --non-interactive update",
         _ => throw new InvalidOperationException($"Unsupported package manager: {pm}")
     };
