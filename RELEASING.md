@@ -34,14 +34,16 @@ Always put a dot before the number (`beta.1`, not `beta1`) so `beta.10` sorts af
 |---|---|
 | `v1.2.0` | Release, marked **Latest** |
 | `v1.3.0-beta.1` | Pre-release |
-| `1.2.0`, `v1.2`, `v1.2.0.1`, `release-1.2` | Rejected: the workflow fails with an explanation |
+| `v1.2.0.1` | Rejected: the workflow fails with an explanation |
+| `1.2.0`, `v1.2`, `release-1.2` | Ignored: the workflow does not start (it runs for `v*.*.*` tags only) |
 
 ## How the app updates itself
 
-DevPilot checks this repository's GitHub Releases (at startup, at most every 12 hours, and from
-**⋯ → Check for Updates**). When a newer version exists it downloads
+DevPilot checks this repository's GitHub Releases automatically (at startup and while it runs, at most every
+12 hours), and when the user chooses **⋯ → Check for Updates** or **Check Now** on the Settings page. When a newer version exists it downloads
 `DevPilot-<version>-win-<arch>-setup.exe`, verifies it against `SHA256SUMS.txt` from the same
-release, and runs it silently. The installer then restarts DevPilot.
+release, and runs it silently. The installer then restarts DevPilot. Portable copies are only told about the
+new version and link to its release page.
 
 This relies on what the release workflow publishes, so keep these unchanged:
 
@@ -57,7 +59,8 @@ opt in, or who already run a pre-release.
 - [ ] Everything for the release is merged into `main`, and **CI passed** on the last commit.
 - [ ] Merged pull requests have a label, so the release notes group them correctly:
       `feature`, `bug`, `ui`, `dependencies`, `maintenance` (or `skip-changelog` to leave one out).
-      Categories are defined in `.github/release.yml`.
+      Categories are defined in `.github/release.yml`. A label must exist in the GitHub repository before you
+      can use it; pull requests without a listed label appear under "Other changes".
 - [ ] For a new MINOR or MAJOR version, consider a pre-release (`-rc.1`) first and try the
       installer on both an Intel/AMD and, if possible, an ARM PC.
 

@@ -19,7 +19,7 @@ dotnet build DevPilot.sln --configuration Release -p:TreatWarningsAsErrors=true
 dotnet test DevPilot.sln --configuration Release
 ```
 
-The app and its tests target `net10.0-windows` with WPF, so the tests run only on Windows. Elsewhere (Claude Code cloud sessions run Linux) CI is the check: tests you could not run are **unverified**, including the red step of a test-first change. Report them that way until CI passes.
+The app and its tests target `net10.0-windows` with WPF, so the tests run only on Windows. On Linux (Claude Code cloud sessions), the format check and the build do work with Microsoft's .NET SDK when the environment variable `EnableWindowsTargeting=true` is set; add `HUSKY=0` to skip the git hooks. CI is the check for the tests: those you could not run are **unverified**, including the red step of a test-first change. Report them that way until CI passes.
 
 Views have no automated tests. Put logic in `Core`, `Models` or `Services`, where `tests/` can reach it, and give the user a short list of steps to try for whatever is left in the UI.
 
