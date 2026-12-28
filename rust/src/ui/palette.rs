@@ -1,6 +1,6 @@
 //! The command palette (Ctrl+K): type part of a name to find a page or an action.
 
-use eframe::egui::{self, Align, Align2, Key, Modifiers, ScrollArea, TextEdit, vec2};
+use eframe::egui::{self, Align, Align2, Key, Modifiers, ScrollArea, TextEdit, ThemePreference, vec2};
 
 use super::actions::Action;
 use super::{App, Page, widgets};
@@ -17,6 +17,11 @@ enum Command {
     Refresh,
     Run(Action),
     Connect(String),
+    AddHost,
+    GenerateKey,
+    CheckForUpdates,
+    Theme(ThemePreference),
+    Sidebar,
 }
 
 impl App {
@@ -35,6 +40,16 @@ impl App {
         commands.extend(general.map(|action| (action.label().to_string(), Command::Run(action))));
         let hosts = self.ssh.hosts().iter().filter_map(|host| host.alias());
         commands.extend(hosts.map(|alias| (format!("Connect with SSH: {alias}"), Command::Connect(alias.into()))));
+        let others = [
+            ("Add SSH Host", Command::AddHost),
+            ("Generate SSH Key", Command::GenerateKey),
+            ("Check for Updates", Command::CheckForUpdates),
+            ("Theme: Light", Command::Theme(ThemePreference::Light)),
+            ("Theme: Dark", Command::Theme(ThemePreference::Dark)),
+            ("Theme: Use the Windows Setting", Command::Theme(ThemePreference::System)),
+            ("Show or Hide Sidebar Labels", Command::Sidebar),
+        ];
+        commands.extend(others.map(|(name, command)| (name.to_string(), command)));
         commands
     }
 
@@ -91,6 +106,24 @@ impl App {
                 Command::Refresh => self.refresh(ctx),
                 Command::Run(action) => self.request(ctx, action),
                 Command::Connect(alias) => self.connect_ssh(ctx, &alias),
+                Command::AddHost => {
+                    self.open_page(ctx, Page::Ssh);
+                    self.add_host();
+                }
+                Command::GenerateKey => {
+                    self.open_page(ctx, Page::Keys);
+                    self.generate_key();
+                }
+                Command::CheckForUpdates => self.check_for_updates(ctx),
+                Command::Theme(theme) => {
+                    self.settings.theme = theme;
+                    ctx.set_theme(theme);
+                    self.save_settings();
+                }
+                Command::Sidebar => {
+                    self.settings.narrow_sidebar = !self.settings.narrow_sidebar;
+                    self.save_settings();
+                }
             },
             None if modal.should_close() => {}
             None => self.palette = Some(palette),

@@ -34,6 +34,8 @@ pub struct Entry {
     pub publisher: String,
     pub x64: bool,
     pub arm64: bool,
+    /// The image for this PC; Store packages have none.
+    pub url: Option<String>,
     /// LTS, Enterprise LTS, Rolling, Development or Stable, judged by the name.
     pub support: &'static str,
     /// The one "wsl --install" picks when none is named.
@@ -51,6 +53,7 @@ pub fn parse(json: &str) -> Result<Vec<Entry>, String> {
     let root: Value =
         serde_json::from_str(json).map_err(|error| format!("The WSL catalog could not be read: {error}"))?;
     let default = root["Default"].as_str().unwrap_or_default();
+    let is_arm64 = platform::is_arm64();
     let mut entries: Vec<Entry> = Vec::new();
     let mut add = |entry: Entry| {
         if !entry.name.is_empty() && !entries.iter().any(|e| e.name.eq_ignore_ascii_case(&entry.name)) {
@@ -64,6 +67,7 @@ pub fn parse(json: &str) -> Result<Vec<Entry>, String> {
             let mut entry = describe(item, group, x64.or(arm64));
             entry.x64 = x64.is_some();
             entry.arm64 = arm64.is_some();
+            entry.url = if is_arm64 { arm64 } else { x64 }.map(String::from);
             entry.recommended = entry.name.eq_ignore_ascii_case(default);
             add(entry);
         }
@@ -112,6 +116,7 @@ fn entry(name: &str, friendly_name: &str, group: &str, url: Option<&str>) -> Ent
         publisher: publisher(group, name),
         x64: true,
         arm64: false,
+        url: None,
         support: support(name, friendly_name),
         recommended: false,
     }

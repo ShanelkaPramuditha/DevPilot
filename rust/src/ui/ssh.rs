@@ -84,6 +84,10 @@ impl App {
         self.opened(ctx, "Connect", opened);
     }
 
+    pub(super) fn add_host(&mut self) {
+        self.dialog = Some(Dialog::SshHost(Box::new(HostForm::new("Add Host".into(), None, Edit::default()))));
+    }
+
     pub(super) fn ssh_page(&mut self, ui: &mut Ui) {
         self.config_file(ui);
 
@@ -177,7 +181,7 @@ impl App {
             self.ssh.selected = select;
         }
         if add {
-            self.dialog = Some(Dialog::SshHost(Box::new(HostForm::new("Add Host".into(), None, Edit::default()))));
+            self.add_host();
         }
         if let Some((action, host)) = chosen {
             self.run_host_action(ui.ctx(), action, host);

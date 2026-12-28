@@ -34,6 +34,22 @@ pub fn text(url: &str) -> Result<String, String> {
     response.body_mut().read_to_string().map_err(|error| error.to_string())
 }
 
+/// The size of a download, without downloading it.
+pub fn size(url: &str) -> Option<u64> {
+    let agent = agent(Some(Duration::from_secs(20)));
+    let header = |response: &ureq::http::Response<ureq::Body>, name| {
+        response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string)
+    };
+    let length = agent.head(url).call().ok().and_then(|response| header(&response, "content-length"));
+    if let Some(length) = length.and_then(|length| length.parse().ok()).filter(|&length| length > 0) {
+        return Some(length);
+    }
+
+    // Some servers refuse that; asking for one byte also tells the size: "bytes 0-0/12345"
+    let response = agent.get(url).header("Range", "bytes=0-0").call().ok()?;
+    header(&response, "content-range")?.rsplit('/').next()?.parse().ok()
+}
+
 /// Downloads a file of any size. `on_progress` gets the bytes so far.
 pub fn file(url: &str, to: &Path, on_progress: impl FnMut(u64), cancel: &AtomicBool) -> Result<(), String> {
     let response = agent(None).get(url).call().map_err(|error| error.to_string())?;

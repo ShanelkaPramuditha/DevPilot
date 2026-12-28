@@ -81,6 +81,10 @@ impl App {
         });
     }
 
+    pub(super) fn generate_key(&mut self) {
+        self.dialog = Some(Dialog::NewKey(Box::new(KeyForm::new())));
+    }
+
     pub(super) fn keys_page(&mut self, ui: &mut Ui) {
         let Some(keys) = &self.keys.keys else {
             return widgets::placeholder(ui, "Reading your keys...", "");
@@ -180,7 +184,7 @@ impl App {
             self.keys.selected = select;
         }
         if generate {
-            self.dialog = Some(Dialog::NewKey(Box::new(KeyForm::new())));
+            self.generate_key();
         }
         if open_folder {
             let opened = std::fs::create_dir_all(folder()).map_err(|error| error.to_string());

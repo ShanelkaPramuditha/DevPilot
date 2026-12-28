@@ -16,6 +16,8 @@ pub enum Fix {
     BrowseAvailable,
     Start(String),
     FreeCache,
+    /// Opens the settings all WSL 2 distributions share.
+    Settings,
 }
 
 #[derive(Clone, Debug)]
@@ -57,12 +59,13 @@ pub fn check(vm: Option<&VmUsage>, rows: &[DistroUsage], busy_cpu: Option<f64>) 
                 add(
                     Severity::Warning,
                     format!(
-                        "Memory is {:.0}% full ({} of {}). Programs may slow down or be stopped.",
+                        "Memory is {:.0}% full ({} of {}). Programs may slow down or be stopped. You can raise the \
+                         memory limit.",
                         vm.memory_percent(),
                         format::size(Some(vm.memory_used())),
                         format::size(Some(vm.memory_total))
                     ),
-                    None,
+                    Some(Fix::Settings),
                 );
             }
 
@@ -73,7 +76,7 @@ pub fn check(vm: Option<&VmUsage>, rows: &[DistroUsage], busy_cpu: Option<f64>) 
                         "Linux is swapping ({} of swap in use), which is much slower than memory.",
                         format::size(Some(vm.swap_used))
                     ),
-                    None,
+                    Some(Fix::Settings),
                 );
             }
 

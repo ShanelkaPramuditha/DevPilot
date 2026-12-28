@@ -193,6 +193,8 @@ pub struct App {
     page_chosen: bool,
     installed: Installed,
     installed_sort: Sort,
+    available_sort: Sort,
+    sizes: available::Sizes,
     selected: Option<String>,
     listing: bool,
     list_again: bool,
@@ -253,6 +255,8 @@ impl App {
             page_chosen: false,
             installed: Installed::Loading,
             installed_sort: Sort::default(),
+            available_sort: Sort::default(),
+            sizes: Default::default(),
             selected: None,
             listing: false,
             list_again: false,
@@ -428,6 +432,7 @@ impl App {
             Message::Catalog(result) => {
                 self.catalog_loading = false;
                 self.catalog = Some(result);
+                self.load_sizes(ctx);
             }
             Message::Usage(result) => self.usage.receive(result),
             Message::Then(then) => then(self, ctx),

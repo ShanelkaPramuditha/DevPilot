@@ -47,6 +47,8 @@ pub struct Snapshot {
     pub vm: Option<VmUsage>,
     pub rows: Vec<DistroUsage>,
     pub details: Option<Details>,
+    /// What the virtual machine takes from Windows.
+    pub windows_memory: Option<u64>,
 }
 
 /// Use of the virtual machine that all WSL 2 distributions share. Sizes are in bytes.
@@ -183,7 +185,7 @@ impl Wsl {
         });
 
         // One distribution can fail, for example because it was just stopped; the others still count.
-        let mut snapshot = Snapshot { vm: None, rows: Vec::new(), details: None };
+        let mut snapshot = Snapshot { vm: None, rows: Vec::new(), details: None, windows_memory: None };
         for (distro, output) in distros.into_iter().zip(outputs) {
             let (output, error) = match output {
                 Some(Ok(output)) => (output, None),
@@ -203,6 +205,9 @@ impl Wsl {
 
         if snapshot.vm.is_none() && vm_host.is_some() {
             snapshot.vm = self.vm_from_another(&snapshot.rows)?;
+        }
+        if snapshot.vm.is_some() {
+            snapshot.windows_memory = platform::vm_memory();
         }
         Ok(snapshot)
     }

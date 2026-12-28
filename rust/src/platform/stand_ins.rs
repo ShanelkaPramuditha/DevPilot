@@ -23,6 +23,10 @@ pub fn is_sparse(_: &Path) -> bool {
     false
 }
 
+pub fn vm_memory() -> Option<u64> {
+    None
+}
+
 pub fn total_memory() -> Option<u64> {
     None
 }

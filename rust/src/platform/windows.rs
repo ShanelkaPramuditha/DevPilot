@@ -7,6 +7,8 @@ use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 
 use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+use windows_sys::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
+use windows_sys::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE};
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_SPARSE_FILE, GetDiskFreeSpaceExW};
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
@@ -15,6 +17,7 @@ use windows_sys::Win32::System::Threading::{
     CREATE_NEW_CONSOLE, CREATE_NO_WINDOW, GetExitCodeProcess, INFINITE, WaitForSingleObject,
 };
 use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
 use windows_sys::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
     SHELLEXECUTEINFOW, SHFILEOPSTRUCTW, SHFileOperationW, ShellExecuteExW, ShellExecuteW,
@@ -65,6 +68,56 @@ pub fn storage(name: &str) -> Storage {
 /// Whether a disk file gives freed space back to Windows.
 pub fn is_sparse(file: &Path) -> bool {
     std::fs::metadata(file).is_ok_and(|file| file.file_attributes() & FILE_ATTRIBUTE_SPARSE_FILE != 0)
+}
+
+/// The memory that the virtual machine of WSL takes from Windows, as Task Manager shows it for
+/// "vmmemWSL". Its process cannot be opened, so this reads the list of all processes.
+pub fn vm_memory() -> Option<u64> {
+    const TOO_SMALL: i32 = STATUS_INFO_LENGTH_MISMATCH;
+    // Counted in u64, because the entries need its alignment.
+    let mut buffer = vec![0u64; 64 * 1024];
+    loop {
+        let (mut needed, size) = (0, (buffer.len() * 8) as u32);
+        // SAFETY: the buffer is writable for `size` bytes and `needed` outlives the call.
+        let status = unsafe {
+            NtQuerySystemInformation(SystemProcessInformation, buffer.as_mut_ptr().cast(), size, &mut needed)
+        };
+        match status {
+            0 => break,
+            // More processes can start until the next try, so there is some room to spare.
+            TOO_SMALL if needed < 64 << 20 => buffer.resize((needed.max(size) as usize + 64 * 1024) / 8, 0),
+            _ => return None,
+        }
+    }
+
+    let (mut total, mut wsl_only) = (None, None);
+    let mut offset = 0;
+    loop {
+        // SAFETY: Windows filled the buffer with entries, each with the distance to the next; the
+        // names point into the same buffer and their length is in bytes.
+        let (entry, name) = unsafe {
+            let entry = &*buffer.as_ptr().byte_add(offset).cast::<SYSTEM_PROCESS_INFORMATION>();
+            let name = &entry.ImageName;
+            let name: &[u16] = match name.Buffer.is_null() {
+                true => &[],
+                false => std::slice::from_raw_parts(name.Buffer, name.Length as usize / 2),
+            };
+            (entry, String::from_utf16_lossy(name))
+        };
+        let sum = match name.as_str() {
+            "vmmemWSL" => Some(&mut wsl_only),
+            // The name on Windows 10, which other virtual machines also use.
+            "vmmem" => Some(&mut total),
+            _ => None,
+        };
+        if let Some(sum) = sum {
+            *sum = Some(sum.unwrap_or(0) + entry.WorkingSetSize as u64);
+        }
+        if entry.NextEntryOffset == 0 {
+            return wsl_only.or(total);
+        }
+        offset += entry.NextEntryOffset as usize;
+    }
 }
 
 /// The memory of the PC in bytes.

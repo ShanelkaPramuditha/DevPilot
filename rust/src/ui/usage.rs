@@ -12,10 +12,12 @@ use crate::platform;
 use crate::wsl::health::{self, Fix, Severity};
 use crate::wsl::usage::{Details, Snapshot, VmUsage};
 
-const INTERVAL: Duration = Duration::from_secs(5);
-
-/// The charts show the last ten minutes.
+/// How many measurements the charts show: ten minutes at the usual interval.
 const HISTORY: usize = 120;
+
+/// The seconds between measurements; zero measures only when asked.
+const INTERVALS: [(u64, &str); 4] =
+    [(2, "Every 2 seconds"), (5, "Every 5 seconds"), (10, "Every 10 seconds"), (0, "When I click Refresh")];
 
 const DISTROS: [(&str, f32); 5] =
     [("Distribution", 2.4), ("Processes", 1.0), ("Memory", 1.0), ("Disk", 2.6), ("Disk file", 1.0)];
@@ -72,10 +74,10 @@ impl UsagePage {
     }
 
     /// The average CPU use of the last minute, once DevPilot has watched for that long.
-    fn busy_cpu(&self) -> Option<f64> {
+    fn busy_cpu(&self, interval: Duration) -> Option<f64> {
         let minute = Duration::from_secs(60);
         let age = |sample: &Sample| sample.time.elapsed();
-        self.history.front().filter(|oldest| age(oldest) >= minute - INTERVAL)?;
+        self.history.front().filter(|oldest| age(oldest) >= minute.saturating_sub(interval))?;
         let recent: Vec<f64> = self.history.iter().filter(|s| age(s) <= minute).map(|s| s.cpu).collect();
         (recent.len() >= 3).then(|| recent.iter().sum::<f64>() / recent.len() as f64)
     }
@@ -96,7 +98,9 @@ impl App {
         }
 
         self.usage.measuring = true;
-        self.usage.due = Some(now + INTERVAL);
+        // Without an interval, the page asks again when it is opened or refreshed.
+        let next = Duration::from_secs(self.settings.usage_interval);
+        self.usage.due = Some(now + if next.is_zero() { Duration::from_secs(365 * 24 * 3600) } else { next });
         let details_of = self.usage.selected.clone();
         self.work(ctx, move |wsl| Message::Usage(wsl.usage(details_of.as_deref())));
     }
@@ -110,9 +114,25 @@ impl App {
 
         let mut fix = None;
         let mut select = None;
+        let mut interval = self.settings.usage_interval;
+        ui.horizontal(|ui| {
+            let label = ui.label("Measure");
+            let shown = INTERVALS.iter().find(|(seconds, _)| *seconds == interval).map_or("", |(_, text)| text);
+            let list = egui::ComboBox::from_id_salt("interval").width(180.0).selected_text(shown);
+            let list = list.show_ui(ui, |ui| {
+                for (seconds, text) in INTERVALS {
+                    ui.selectable_value(&mut interval, seconds, text);
+                }
+            });
+            list.response.labelled_by(label.id);
+        });
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             widgets::card(ui, |ui| {
-                for finding in health::check(snapshot.vm.as_ref(), &snapshot.rows, self.usage.busy_cpu()) {
+                for finding in health::check(
+                    snapshot.vm.as_ref(),
+                    &snapshot.rows,
+                    self.usage.busy_cpu(Duration::from_secs(interval)),
+                ) {
                     let colors = theme::palette(ui);
                     // A word carries the meaning, never the colour alone.
                     let (color, word) = match finding.severity {
@@ -128,6 +148,7 @@ impl App {
                             Some(Fix::BrowseAvailable) => "Browse Available".into(),
                             Some(Fix::Start(name)) => format!("Start {name}"),
                             Some(Fix::FreeCache) => Action::FreeCache.label().into(),
+                            Some(Fix::Settings) => Action::SharedSettings.label().into(),
                             None => return,
                         };
                         if ui.add_enabled(self.busy.is_none(), egui::Button::new(button)).clicked() {
@@ -139,6 +160,7 @@ impl App {
 
             if let Some(vm) = &snapshot.vm {
                 self.virtual_machine(ui, vm);
+                widgets::card(ui, |ui| memory(ui, vm, snapshot.windows_memory));
             }
 
             widgets::card(ui, |ui| {
@@ -171,11 +193,19 @@ impl App {
                         select = Some(name.clone());
                     }
                 }
+                ui.weak(summary(snapshot));
             });
 
             self.details(ui, snapshot);
         });
 
+        if interval != self.settings.usage_interval {
+            self.settings.usage_interval = interval;
+            self.save_settings();
+            // The charts have one interval.
+            self.usage.history.clear();
+            self.usage.measure_soon();
+        }
         if select.is_some() {
             self.usage.selected = select;
             self.usage.measure_soon();
@@ -184,6 +214,7 @@ impl App {
             Some(Fix::BrowseAvailable) => self.open_page(&ui.ctx().clone(), Page::Available),
             Some(Fix::Start(name)) => self.request(&ui.ctx().clone(), Action::Start(name)),
             Some(Fix::FreeCache) => self.request(&ui.ctx().clone(), Action::FreeCache),
+            Some(Fix::Settings) => self.request(&ui.ctx().clone(), Action::SharedSettings),
             None => {}
         }
     }
@@ -214,10 +245,14 @@ impl App {
         ui.columns(2, |columns| {
             let history = &self.usage.history;
             let cpu: Vec<f64> = history.iter().map(|s| s.cpu / 100.0).collect();
-            chart(&mut columns[0], "CPU", "100%", &cpu, colors.accent);
+            let period = match self.settings.usage_interval * HISTORY as u64 / 60 {
+                0 => format!("last {HISTORY} measurements"),
+                minutes => format!("last {minutes} minutes"),
+            };
+            chart(&mut columns[0], &format!("CPU, {period}"), "100%", &cpu, colors.accent);
             let total = vm.memory_total.max(1) as f64;
             let memory: Vec<f64> = history.iter().map(|s| s.memory as f64 / total).collect();
-            chart(&mut columns[1], "Memory", &size(vm.memory_total), &memory, colors.memory);
+            chart(&mut columns[1], &format!("Memory, {period}"), &size(vm.memory_total), &memory, colors.memory);
         });
     }
 
@@ -298,6 +333,58 @@ fn ports(ui: &mut Ui, details: &Details) {
     });
 }
 
+/// What the memory of the virtual machine is used for, and what Windows sees of it.
+fn memory(ui: &mut Ui, vm: &VmUsage, windows: Option<u64>) {
+    let colors = theme::palette(ui);
+    let parts = [
+        ("Programs", vm.memory_used(), colors.memory),
+        ("Cache", vm.memory_cache, colors.memory.gamma_multiply(0.45)),
+        ("Free", vm.memory_free, colors.track),
+    ];
+    ui.strong("Memory of the virtual machine");
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
+    let mut left = bar.left();
+    for (_, bytes, color) in parts {
+        let width = bar.width() * (bytes as f64 / vm.memory_total.max(1) as f64) as f32;
+        let part = Rect::from_min_size(pos2(left, bar.top()), vec2(width, bar.height()));
+        // A gap keeps the parts apart where their colours are close.
+        ui.painter().rect_filled(part.shrink2(vec2(1.0_f32.min(width / 2.0), 0.0)), 2.0, color);
+        left += width;
+    }
+    ui.horizontal_wrapped(|ui| {
+        for (name, bytes, color) in parts {
+            widgets::dot(ui, color);
+            ui.label(format!("{name} {}", format::size(Some(bytes))));
+        }
+        ui.weak(format!("of {}", format::size(Some(vm.memory_total))));
+    });
+    let windows = windows.map_or(String::new(), |bytes| {
+        format!(" Windows currently sees {} for it (vmmemWSL in Task Manager).", format::size(Some(bytes)))
+    });
+    ui.weak(format!(
+        "Cache is file data Linux keeps to work faster. It is freed when programs need it, but Windows cannot use it \
+         meanwhile.{windows}"
+    ));
+}
+
+/// The distributions together: "2 of 3 running · 41 processes · 12 GB of disk files · 120 GB free on C:"
+fn summary(snapshot: &Snapshot) -> String {
+    let rows = &snapshot.rows;
+    let running = rows.iter().filter(|row| row.distro.running).count();
+    let processes: u32 = rows.iter().filter_map(|row| row.processes).sum();
+    let mut parts = vec![format!("{running} of {} running", rows.len()), format!("{processes} processes")];
+    let files: u64 = rows.iter().filter_map(|row| row.distro.disk_bytes).sum();
+    if files > 0 {
+        parts.push(format!("{} of disk files", format::size(Some(files))));
+    }
+    let mut drives: Vec<(&String, u64)> =
+        rows.iter().filter_map(|row| Some((row.host_drive.as_ref()?, row.host_free?))).collect();
+    drives.sort();
+    drives.dedup_by_key(|(drive, _)| *drive);
+    parts.extend(drives.iter().map(|(drive, free)| format!("{} free on {drive}", format::size(Some(*free)))));
+    parts.join(" · ")
+}
+
 fn tile(ui: &mut Ui, title: &str, value: &str, add: impl FnOnce(&mut Ui)) {
     widgets::card(ui, |ui| {
         ui.weak(title);
@@ -309,7 +396,7 @@ fn tile(ui: &mut Ui, title: &str, value: &str, add: impl FnOnce(&mut Ui)) {
 /// A line of values from 0 to 1, the newest at the right edge.
 fn chart(ui: &mut Ui, title: &str, top: &str, values: &[f64], color: Color32) {
     widgets::card(ui, |ui| {
-        ui.weak(format!("{title}, last 10 minutes"));
+        ui.weak(title);
         let colors = theme::palette(ui);
         let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 90.0), Sense::hover());
         let painter = ui.painter_at(area);
