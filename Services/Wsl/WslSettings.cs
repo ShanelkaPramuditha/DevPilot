@@ -190,7 +190,7 @@ public static class WslSettings
     /// <summary>
     /// Normalises a size such as "4", "4 gb" or "512MB" to WSL's form ("4GB"). A small number
     /// means gigabytes; from <see cref="SmallestByteCount"/> on it is a byte count, which is how
-    /// WSL reads a size without a unit, and stays as it is. Returns null when it is not a valid size.
+    /// WSL reads a size without a unit, and stays as it is. Zero is "0". Returns null when it is not a valid size.
     /// </summary>
     public static string? NormalizeSize(string input)
     {
@@ -201,8 +201,14 @@ public static class WslSettings
             return null;
         }
 
-        if (match.Groups[2].Length == 0
-            && double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) >= SmallestByteCount)
+        double amount = double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+        if (amount == 0)
+        {
+            // WSL rejects "0GB".
+            return "0";
+        }
+
+        if (match.Groups[2].Length == 0 && amount >= SmallestByteCount)
         {
             return match.Groups[1].Value;
         }
@@ -221,18 +227,13 @@ public static class WslSettings
     }
 
     /// <summary>
-    /// The size to save for a text box: "0" and a valid value equal to <paramref name="saved"/> (the one in
-    /// the file) stay as they are, anything else is normalised. Returns null when it is not a valid size.
+    /// The size to save for a text box: a valid value equal to <paramref name="saved"/> (the one in the
+    /// file) stays as it is, anything else and zero are normalised. Returns null when it is not a valid size.
     /// </summary>
     public static string? ResolveSize(string input, string? saved)
     {
         string text = input.Trim();
-        if (text == "0")
-        {
-            return text;
-        }
-
         string? size = NormalizeSize(text);
-        return size is not null && text == saved ? saved : size;
+        return size is not null and not "0" && text == saved ? saved : size;
     }
 }

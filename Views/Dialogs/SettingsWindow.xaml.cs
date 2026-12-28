@@ -637,7 +637,7 @@ public partial class SettingsWindow : Window
         }
 
         string? size = WslSettings.NormalizeSize(ResizeBox.Text);
-        if (size is null)
+        if (size is null or "0")
         {
             ShowProblems([$"Maximum disk size: enter a size such as 256GB."]);
             return;

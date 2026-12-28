@@ -69,4 +69,16 @@ public class WslSettingsTests
     {
         Assert.Equal(expected, SystemInfo.ParseWslMemory(["[wsl2]", line]));
     }
+
+    /// <summary>WSL rejects "0GB"; zero has no unit.</summary>
+    [Theory]
+    [InlineData("0")]
+    [InlineData("0GB")]
+    [InlineData("0 mb")]
+    [InlineData("0.0")]
+    public void ZeroIsWrittenWithoutAUnit(string input)
+    {
+        Assert.Equal("0", WslSettings.NormalizeSize(input));
+        Assert.Equal("0", WslSettings.ResolveSize(input, saved: input));
+    }
 }
