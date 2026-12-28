@@ -12,6 +12,7 @@ public static class SleepBlocker
     private const uint Continuous = 0x80000000;
     private const uint SystemRequired = 0x00000001;
 
+    /// <summary>Whether DevPilot is keeping Windows awake now.</summary>
     public static bool IsActive { get; private set; }
 
     /// <summary>Turns the request on or off. Call it from the UI thread: the request belongs to the calling thread.</summary>

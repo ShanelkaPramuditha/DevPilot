@@ -23,14 +23,17 @@ public enum StartupWindowMode
 /// </summary>
 public sealed class AppPreferences
 {
+    /// <summary>Light, dark or following Windows.</summary>
     public AppTheme Theme { get; set; } = AppTheme.System;
 
+    /// <summary>Size of the window when it last closed; null before the first run.</summary>
     public double? WindowWidth { get; set; }
 
     public double? WindowHeight { get; set; }
 
     public bool WindowMaximized { get; set; }
 
+    /// <summary>Show the sidebar as icons only.</summary>
     public bool SidebarCollapsed { get; set; }
 
     /// <summary>Closing the window keeps DevPilot running in the notification area.</summary>
@@ -62,12 +65,13 @@ public sealed class AppPreferences
     /// <summary>Keep Windows from sleeping while someone is connected to a distribution over SSH.</summary>
     public bool RemoteKeepAwake { get; set; }
 
-    /// <summary>Check GitHub for a newer version when DevPilot starts (at most every few hours).</summary>
+    /// <summary>Check GitHub for a newer version at startup and while DevPilot runs (at most every 12 hours).</summary>
     public bool CheckForUpdatesAutomatically { get; set; } = true;
 
     /// <summary>Also offer pre-releases (beta, rc). Always on while a pre-release is installed.</summary>
     public bool IncludePreReleases { get; set; }
 
+    /// <summary>When the last successful update check ran.</summary>
     public DateTimeOffset? LastUpdateCheck { get; set; }
 
     /// <summary>
@@ -98,6 +102,7 @@ public sealed class AppPreferences
         IncludePreReleases = defaults.IncludePreReleases;
     }
 
+    /// <summary>The folder settings are saved in: %LocalAppData%\DevPilot.</summary>
     public static string FolderPath => Path.GetDirectoryName(FilePath)!;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -109,6 +114,7 @@ public sealed class AppPreferences
     private static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DevPilot", "settings.json");
 
+    /// <summary>Reads the saved preferences; a missing or unreadable file gives the defaults.</summary>
     public static AppPreferences Load()
     {
         try
@@ -123,6 +129,7 @@ public sealed class AppPreferences
         }
     }
 
+    /// <summary>Writes the preferences to disk. Failures are ignored.</summary>
     public void Save()
     {
         try

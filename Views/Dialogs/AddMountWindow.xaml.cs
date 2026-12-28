@@ -21,10 +21,13 @@ public partial class AddMountWindow : Window
         _user = user;
     }
 
+    /// <summary>Full path of the chosen folder, set when the dialog closes with Add.</summary>
     public string WindowsPath { get; private set; } = "";
 
+    /// <summary>Validated Linux path ("~" expanded), set when the dialog closes with Add.</summary>
     public string LinuxPath { get; private set; } = "";
 
+    /// <summary>Mount it again each time the distribution starts.</summary>
     public bool IsPersistent => PersistentBox.IsChecked == true;
 
     public bool IsReadOnly => ReadOnlyBox.IsChecked == true;

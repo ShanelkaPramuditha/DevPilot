@@ -4,6 +4,8 @@ namespace DevPilot.Models;
 /// A "Host" (or "Match") block of an SSH config file. The common options have their own
 /// properties; everything else in the block is listed in <see cref="OtherOptions"/>.
 /// </summary>
+/// <param name="BlockIndex">Position among the Host and Match blocks of the file, starting at 0.</param>
+/// <param name="Patterns">The text after "Host" or "Match": names and wildcards separated by spaces, or the Match conditions.</param>
 public sealed record SshHost(
     int BlockIndex,
     string Patterns,
@@ -22,6 +24,7 @@ public sealed record SshHost(
         : Patterns.Split(' ', StringSplitOptions.RemoveEmptyEntries)
             .FirstOrDefault(p => !p.StartsWith('!') && p.IndexOfAny(['*', '?']) < 0);
 
+    /// <summary>The block has a real name to connect with (not only wildcards or a Match).</summary>
     public bool CanConnect => Alias is not null;
 
     public string KindText => IsMatchBlock ? "Match" : Alias is null ? "Defaults" : "Host";

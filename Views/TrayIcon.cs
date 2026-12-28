@@ -14,6 +14,7 @@ public sealed class TrayIcon : IDisposable
     private readonly MainWindow _window;
     private readonly Forms.NotifyIcon _icon;
 
+    /// <summary>Shows the icon at once; it stays until <see cref="Dispose"/>.</summary>
     public TrayIcon(MainWindow window)
     {
         _window = window;

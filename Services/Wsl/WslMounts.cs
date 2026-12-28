@@ -104,6 +104,7 @@ public static partial class WslMounts
         "/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/var"
     ];
 
+    /// <summary>The Windows folders mounted now or listed in /etc/fstab. Starts the distribution when it is stopped.</summary>
     public static async Task<List<FolderMount>> GetMountsAsync(string distro)
     {
         string output = await WslService.RunScriptAsync(distro, ListScript, asRoot: true);
@@ -127,6 +128,7 @@ public static partial class WslMounts
         return mounts.OrderBy(m => m.LinuxPath, StringComparer.Ordinal).ToList();
     }
 
+    /// <summary>The user the distribution logs in as; root when it cannot be read.</summary>
     public static async Task<DistroUser> GetDefaultUserAsync(string distro)
     {
         string[] lines = (await WslService.RunScriptAsync(distro, UserScript, asRoot: false))
@@ -137,6 +139,10 @@ public static partial class WslMounts
             : new DistroUser("0", "0", "/root");
     }
 
+    /// <summary>
+    /// Mounts a Windows folder at an empty or new Linux folder, owned by <paramref name="user"/>.
+    /// Persistent mounts are also added to /etc/fstab (backup: /etc/fstab.devpilot.bak).
+    /// </summary>
     public static Task AddAsync(string distro, string windowsPath, string linuxPath, bool persistent, bool readOnly, DistroUser user)
     {
         string options = $"uid={user.Uid},gid={user.Gid}" + (readOnly ? ",ro" : "");
@@ -144,12 +150,15 @@ public static partial class WslMounts
             ToDrvfsPath(windowsPath), linuxPath, options, persistent ? "1" : "0", user.Uid, user.Gid);
     }
 
+    /// <summary>Mounts a folder that is listed in /etc/fstab.</summary>
     public static Task MountAsync(string distro, string linuxPath) =>
         WslService.RunScriptAsync(distro, MountScript, asRoot: true, linuxPath);
 
+    /// <summary>Unmounts a folder; a persistent mount comes back at the next start.</summary>
     public static Task UnmountAsync(string distro, string linuxPath) =>
         WslService.RunScriptAsync(distro, UnmountScript, asRoot: true, linuxPath);
 
+    /// <summary>Unmounts a folder and removes it from /etc/fstab. The Windows files are not touched.</summary>
     public static Task RemoveAsync(string distro, string linuxPath) =>
         WslService.RunScriptAsync(distro, RemoveScript, asRoot: true, linuxPath);
 

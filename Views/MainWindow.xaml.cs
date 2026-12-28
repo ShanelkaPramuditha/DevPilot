@@ -13,7 +13,8 @@ using DevPilot.Services.Wsl;
 namespace DevPilot.Views;
 
 /// <summary>
-/// Interaction logic for MainWindow.xaml
+/// The main window: startup, the busy indicator, and loading the installed and available
+/// distributions. Each page or area has its own partial file (MainWindow.*.cs).
 /// </summary>
 public partial class MainWindow : Window
 {

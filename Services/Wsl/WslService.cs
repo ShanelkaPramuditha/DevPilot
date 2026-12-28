@@ -119,6 +119,7 @@ public static partial class WslService
         return result.StandardOutput;
     }
 
+    /// <summary>Runs wsl.exe hidden, without a time limit, and captures its output.</summary>
     public static Task<WslResult> RunAsync(params string[] args) => RunAsync(null, args);
 
     /// <summary>

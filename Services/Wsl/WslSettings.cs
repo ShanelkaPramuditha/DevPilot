@@ -13,6 +13,7 @@ namespace DevPilot.Services.Wsl;
 /// </summary>
 public static class WslSettings
 {
+    /// <summary>"section.key" of the default user, whose choices are read from the distribution.</summary>
     public const string DefaultUserKey = "user.default";
     public const string ProcessorsKey = "wsl2.processors";
 
@@ -62,6 +63,7 @@ public static class WslSettings
     /// <summary>Settings in %UserProfile%\.wslconfig, shared by all WSL 2 distributions.</summary>
     public static IReadOnlyList<SettingDefinition> GlobalSettings { get; } = CreateGlobalSettings();
 
+    /// <summary>%UserProfile%\.wslconfig, which may not exist.</summary>
     public static string GlobalConfigPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".wslconfig");
 
@@ -143,9 +145,11 @@ public static class WslSettings
         id -un
         """;
 
+    /// <summary>The text of /etc/wsl.conf, or empty when there is none. Starts the distribution when it is stopped.</summary>
     public static Task<string> ReadWslConfAsync(string distro) =>
         WslService.RunScriptAsync(distro, "cat /etc/wsl.conf 2>/dev/null || true", asRoot: true);
 
+    /// <summary>Replaces /etc/wsl.conf, keeping the previous one as wsl.conf.devpilot.bak. Applies after a restart of the distribution.</summary>
     public static Task WriteWslConfAsync(string distro, string content) =>
         WslService.RunScriptAsync(distro, WriteWslConfScript, asRoot: true,
             Convert.ToBase64String(Encoding.UTF8.GetBytes(content.Replace("\r\n", "\n"))));
@@ -163,9 +167,11 @@ public static class WslSettings
         return (users, string.IsNullOrEmpty(current) ? null : current);
     }
 
+    /// <summary>The text of .wslconfig, or empty when there is none.</summary>
     public static string ReadGlobalConfig() =>
         File.Exists(GlobalConfigPath) ? File.ReadAllText(GlobalConfigPath) : "";
 
+    /// <summary>Replaces .wslconfig, keeping the previous one as .wslconfig.devpilot.bak. Applies after WSL is shut down.</summary>
     public static void WriteGlobalConfig(string content)
     {
         if (File.Exists(GlobalConfigPath))

@@ -10,6 +10,7 @@ public static class VsCode
 {
     private static readonly Lazy<string?> Launcher = new(FindLauncher);
 
+    /// <summary>Whether VS Code was found; looked up once per run.</summary>
     public static bool IsInstalled => Launcher.Value is not null;
 
     /// <summary>Opens a Linux folder of a distribution in VS Code.</summary>

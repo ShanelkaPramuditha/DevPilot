@@ -4,6 +4,9 @@ namespace DevPilot.Models;
 /// Resource usage of the WSL 2 virtual machine, which all WSL 2
 /// distributions share.
 /// </summary>
+/// <param name="CpuPercent">Use of all cores together, 0 to 100.</param>
+/// <param name="LoadAverage">The 1, 5 and 15 minute load averages, separated by spaces.</param>
+/// <param name="MemoryTotal">Memory limit of the VM, in bytes (as are all other sizes).</param>
 public sealed record VmUsage(
     double CpuPercent,
     int Cores,

@@ -37,7 +37,7 @@ public partial class MainWindow
     private static bool IncludePreReleases => App.Preferences.IncludePreReleases;
 
     /// <summary>
-    /// Quietly checks at startup. Problems (offline, GitHub unavailable) are ignored:
+    /// Quietly checks at startup and hourly after that, when a check is due. Problems (offline, GitHub unavailable) are ignored:
     /// the user did not ask, so there is nothing to report.
     /// </summary>
     private async Task CheckForUpdatesInBackgroundAsync()
@@ -76,7 +76,7 @@ public partial class MainWindow
         }
         catch
         {
-            // Try again at the next start.
+            // Try again at the next hourly tick or start.
         }
     }
 

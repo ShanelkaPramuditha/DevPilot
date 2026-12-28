@@ -16,6 +16,7 @@ namespace DevPilot.Views.Dialogs;
 /// </summary>
 public partial class SettingsWindow : Window
 {
+    /// <summary>A setting with its control: reads and writes the value as text (empty or null means the default).</summary>
     private sealed record Editor(SettingDefinition Definition, bool IsGlobal, Func<string?> Get, Action<string?> Set);
 
     private readonly List<Editor> _editors = [];

@@ -43,12 +43,16 @@ public static class ThemeManager
 
     private static bool _listening;
 
+    /// <summary>The chosen theme, which can be "follow Windows".</summary>
     public static AppTheme Current { get; private set; } = AppTheme.System;
 
+    /// <summary>Whether dark colours are shown now.</summary>
     public static bool IsDark { get; private set; }
 
+    /// <summary>Raised after a theme was applied, also when Windows switches between light and dark.</summary>
     public static event EventHandler? ThemeChanged;
 
+    /// <summary>Switches the whole app to a theme at once. Does not save the choice.</summary>
     public static void Apply(AppTheme theme)
     {
         Current = theme;

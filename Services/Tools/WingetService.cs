@@ -31,6 +31,7 @@ public static class WingetService
         }
     }
 
+    /// <summary>Shown when winget is not installed.</summary>
     public const string MissingMessage =
         "winget (the Windows Package Manager) was not found. Install or update \"App Installer\" from the Microsoft Store.";
 
@@ -58,6 +59,10 @@ public static class WingetService
         }
     }
 
+    /// <summary>
+    /// The row for one tool. When several packages match its pattern, the catalog's own package is
+    /// preferred, then the last id in alphabetical order.
+    /// </summary>
     public static ToolRow BuildRow(DevTool tool, IReadOnlyDictionary<string, string> installed, IReadOnlyDictionary<string, string> upgrades)
     {
         if (tool.Windows is not { } package)
@@ -172,12 +177,15 @@ public static class WingetService
         return upgrades;
     }
 
+    /// <summary>winget arguments that install a package without prompts.</summary>
     public static IEnumerable<string> InstallArguments(string packageId) =>
         ["install", "--id", packageId, "--exact", "--source", "winget", "--silent", "--accept-package-agreements", .. CommonArguments];
 
+    /// <summary>winget arguments that update a package without prompts.</summary>
     public static IEnumerable<string> UpgradeArguments(string packageId) =>
         ["upgrade", "--id", packageId, "--exact", "--silent", "--accept-package-agreements", .. CommonArguments];
 
+    /// <summary>winget arguments that remove a package without prompts.</summary>
     public static IEnumerable<string> UninstallArguments(string packageId) =>
         ["uninstall", "--id", packageId, "--exact", "--silent", .. CommonArguments];
 
