@@ -193,6 +193,8 @@ public static partial class RemoteAccessService
         group=$(id -gn "$1")
         mkdir -p "$home/.ssh"
         touch "$home/.ssh/authorized_keys"
+        # Without a final line break, the first new key would be glued to the last one.
+        if [ -n "$(tail -c 1 "$home/.ssh/authorized_keys")" ]; then echo >> "$home/.ssh/authorized_keys"; fi
         printf '%s' "$2" | base64 -d | while IFS= read -r key; do
             if [ -n "$key" ] && ! grep -qxF "$key" "$home/.ssh/authorized_keys"; then
                 printf '%s\n' "$key" >> "$home/.ssh/authorized_keys"

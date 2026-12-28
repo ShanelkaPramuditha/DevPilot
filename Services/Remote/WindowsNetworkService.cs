@@ -22,6 +22,12 @@ public static class WindowsNetworkService
     private const string WslVmCreatorId = "{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}";
 
     /// <summary>
+    /// PowerShell condition: this Windows has the Hyper-V firewall (Windows 11 22H2 and later). Calling
+    /// its cmdlets elsewhere is an error that -ErrorAction does not hide and that ends the script.
+    /// </summary>
+    private const string HasHyperVFirewall = "Get-Command Get-NetFirewallHyperVRule -ErrorAction SilentlyContinue";
+
+    /// <summary>
     /// IPv4 addresses other computers on the network can reach: connected Wi-Fi and Ethernet
     /// adapters. Loopback, the virtual adapters of WSL and Hyper-V, and VPN or proxy tunnels
     /// (their addresses are not reachable from the local network) are left out.
@@ -141,7 +147,8 @@ public static class WindowsNetworkService
         var lines = new List<string>();
         await ProcessRunner.RunAsync("powershell.exe",
             ["-NoProfile", "-NonInteractive", "-Command",
-             $"@(Get-NetFirewallRule -DisplayName '{RulePrefix}*' -ErrorAction SilentlyContinue).Count + @(Get-NetFirewallHyperVRule -Name 'DevPilot-*' -ErrorAction SilentlyContinue).Count"],
+             $"$rules = @(Get-NetFirewallRule -DisplayName '{RulePrefix}*' -ErrorAction SilentlyContinue).Count; " +
+             $"if ({HasHyperVFirewall}) {{ $rules += @(Get-NetFirewallHyperVRule -Name 'DevPilot-*' -ErrorAction SilentlyContinue).Count }}; $rules"],
             lines.Add, cancellationToken);
         return int.TryParse(lines.LastOrDefault(), out int count) && count > 0;
     }
@@ -174,10 +181,10 @@ public static class WindowsNetworkService
 
     /// <summary>PowerShell that removes everything <see cref="BuildAllowScript"/> adds.</summary>
     public static string BuildRemoveScript() =>
-        $"""
-        Get-NetFirewallRule -DisplayName '{RulePrefix}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-        Get-NetFirewallHyperVRule -Name 'DevPilot-*' -ErrorAction SilentlyContinue | Remove-NetFirewallHyperVRule
-        netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport={RemoteAccessService.ForwardedPort} | Out-Null
+        $$"""
+        Get-NetFirewallRule -DisplayName '{{RulePrefix}}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+        if ({{HasHyperVFirewall}}) { Get-NetFirewallHyperVRule -Name 'DevPilot-*' -ErrorAction SilentlyContinue | Remove-NetFirewallHyperVRule }
+        netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport={{RemoteAccessService.ForwardedPort}} | Out-Null
         """;
 
     /// <summary>

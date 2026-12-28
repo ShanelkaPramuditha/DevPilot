@@ -177,4 +177,22 @@ public class RemoteAccessTests
         Assert.Contains("-LocalPorts 2022", script);
         Assert.DoesNotContain("portproxy add", script);
     }
+
+    /// <summary>Windows 10 has no Hyper-V firewall cmdlets; calling one there ends the whole script.</summary>
+    [Fact]
+    public void BuildRemoveScript_ChecksForTheHyperVFirewallFirst()
+    {
+        string script = WindowsNetworkService.BuildRemoveScript();
+        int check = script.IndexOf("if (Get-Command Get-NetFirewallHyperVRule -ErrorAction SilentlyContinue)", StringComparison.Ordinal);
+        Assert.InRange(check, 0, script.IndexOf("Get-NetFirewallHyperVRule -Name", StringComparison.Ordinal));
+    }
+
+    /// <summary>Without this, the first new key is glued to the last line of a file that has no final line break.</summary>
+    [Fact]
+    public void AuthorizeKeysScript_EndsTheLastLineBeforeAddingKeys()
+    {
+        string script = RemoteAccessService.AuthorizeKeysScript;
+        int newline = script.IndexOf("tail -c 1", StringComparison.Ordinal);
+        Assert.InRange(newline, 0, script.IndexOf("base64 -d", StringComparison.Ordinal));
+    }
 }
