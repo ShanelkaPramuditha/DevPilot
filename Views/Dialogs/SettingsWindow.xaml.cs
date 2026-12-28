@@ -282,6 +282,12 @@ public partial class SettingsWindow : Window
             string? value = editor.Get();
             var doc = editor.IsGlobal ? _globalDoc : _distroDoc;
 
+            // Only what the user changed is checked, not what the file already said.
+            if (value == doc.Get(definition.Section, definition.Key))
+            {
+                continue;
+            }
+
             if (!string.IsNullOrWhiteSpace(value))
             {
                 switch (definition.Kind)
@@ -525,17 +531,19 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        // Compare without showing validation messages.
+        // Compare without showing validation messages. A value with a problem is not in the
+        // documents, but it is a change the user would lose.
+        bool hasProblems = false;
         if (Tabs.SelectedItem == FilesTab)
         {
             CommitRaw();
         }
         else
         {
-            ApplyForms();
+            hasProblems = ApplyForms().Count > 0;
         }
 
-        if (!DistroChanged && !GlobalChanged)
+        if (!DistroChanged && !GlobalChanged && !hasProblems)
         {
             return;
         }
@@ -549,6 +557,8 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        // WPF does not allow Close() while this event is still being handled.
+        await Task.Yield();
         _closeConfirmed = true;
         Close();
     }
