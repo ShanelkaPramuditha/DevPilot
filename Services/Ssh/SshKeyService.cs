@@ -288,9 +288,13 @@ public static class SshKeyService
     {
         string sshAdd = SshAdd ?? throw new InvalidOperationException(SshService.MissingClientMessage);
         // cmd keeps the window open long enough to read the result.
-        var startInfo = new ProcessStartInfo { FileName = "cmd.exe", UseShellExecute = false };
-        startInfo.ArgumentList.Add("/c");
-        startInfo.ArgumentList.Add($"\"{sshAdd}\" \"{privatePath}\" & pause");
-        Process.Start(startInfo);
+        Process.Start(new ProcessStartInfo { FileName = "cmd.exe", Arguments = AddToAgentArguments(sshAdd, privatePath), UseShellExecute = false });
     }
+
+    /// <summary>
+    /// The arguments for cmd.exe as one string: ArgumentList would write the inner quotes as \",
+    /// which cmd does not understand. With /s it removes only the outer quotes.
+    /// </summary>
+    internal static string AddToAgentArguments(string sshAdd, string privatePath) =>
+        $"/s /c \"\"{sshAdd}\" \"{privatePath}\" & pause\"";
 }

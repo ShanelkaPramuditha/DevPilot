@@ -84,4 +84,11 @@ public sealed class SshKeyServiceTests : IDisposable
     {
         Assert.Empty(SshKeyService.FindKeys(Path.Combine(_folder, "nope")));
     }
+
+    /// <summary>cmd.exe takes the outer quotes off and does not understand \" as a quote.</summary>
+    [Fact]
+    public void AddToAgentArguments_QuoteTheWayCmdReadsThem() =>
+        Assert.Equal(
+            @"/s /c """"C:\OpenSSH\ssh-add.exe"" ""C:\Users\Jo Doe\.ssh\id_rsa"" & pause""",
+            SshKeyService.AddToAgentArguments(@"C:\OpenSSH\ssh-add.exe", @"C:\Users\Jo Doe\.ssh\id_rsa"));
 }
