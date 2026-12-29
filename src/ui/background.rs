@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, UserAttentionType, ViewportCommand};
 
-use super::{App, Installed, Message};
+use super::{App, Installed, Message, turn_off};
 use crate::core::version::Version;
 use crate::platform::{self, Tray, TrayEvent};
 use crate::preferences::StartupWindow;
@@ -21,8 +21,9 @@ const SESSION_INTERVAL: Duration = Duration::from_secs(30);
 
 impl App {
     /// Starts what runs besides the window: the notification area icon, the distributions that are
-    /// kept running and the update checks. `window` is how to appear.
-    pub fn start(&mut self, ctx: &egui::Context, window: StartupWindow) {
+    /// kept running and the update checks. `window` is how to appear, and
+    /// `by_windows` whether the user just signed in.
+    pub fn start(&mut self, ctx: &egui::Context, window: StartupWindow, by_windows: bool) {
         self.unseen = window != StartupWindow::Open;
         let (sender, repaint) = (self.sender.clone(), ctx.clone());
         self.tray = Tray::start(self.wsl.clone(), move |event| {
@@ -47,6 +48,9 @@ impl App {
             }
             Message::Changed
         });
+        if by_windows && self.settings.turn_wsl_off {
+            self.turn_wsl_off_after(ctx, turn_off::WAIT, turn_off::COUNTDOWN);
+        }
 
         let (sender, repaint) = (self.sender.clone(), ctx.clone());
         thread::spawn(move || {
@@ -64,7 +68,11 @@ impl App {
             TrayEvent::Open => self.open_window(ctx),
             TrayEvent::Exit if self.is_working() => self.ask_to_exit(ctx),
             TrayEvent::Exit => self.exit(),
-            TrayEvent::Changed => self.list(ctx),
+            TrayEvent::Changed => {
+                self.wsl_used = true;
+                self.keep_wsl_on();
+                self.list(ctx);
+            }
         }
     }
 
@@ -138,7 +146,8 @@ impl App {
     }
 
     fn has_tray_icon(&self) -> bool {
-        self.tray.is_some() && (self.settings.close_to_tray || self.settings.minimize_to_tray || self.hidden)
+        self.tray.is_some()
+            && (self.settings.close_to_tray || self.settings.minimize_to_tray || self.hidden || self.turn_off.is_some())
     }
 
     fn before_exit(&mut self) {
@@ -164,8 +173,15 @@ impl App {
     /// Tells the user that something finished while they were in another app: a notification when
     /// the icon is there, and otherwise a flashing taskbar button.
     pub(super) fn notify(&self, ctx: &egui::Context, title: &str, text: &str) {
+        if self.settings.notify {
+            self.warn(ctx, title, text);
+        }
+    }
+
+    /// The same for what the user has to know also without that option.
+    pub(super) fn warn(&self, ctx: &egui::Context, title: &str, text: &str) {
         let focused = !self.hidden && ctx.input(|input| input.viewport().focused) != Some(false);
-        if focused || !self.settings.notify {
+        if focused {
             return;
         }
         match self.tray.as_ref().filter(|_| self.has_tray_icon()) {

@@ -43,7 +43,7 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 | **Remote Access** | Follow three steps: an SSH server, access from your network, Tailscale |
 | **Dev Tools** | Choose Windows or a distribution at the top, then install, update or remove tools |
 | **SSH**, **SSH Keys** | Manage the hosts in your SSH config, your key pairs and ssh-agent |
-| **Settings** | Choose how DevPilot starts, minimizes, closes, looks and updates |
+| **Settings** | Turn WSL off when another program started it with Windows; choose how DevPilot starts, minimizes, closes, looks and updates |
 
 ### Keyboard shortcuts
 

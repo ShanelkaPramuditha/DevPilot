@@ -12,6 +12,7 @@ fn changed() -> Preferences {
         close_to_tray: true,
         tray_hint_shown: true,
         startup_window: StartupWindow::Hidden,
+        turn_wsl_off: true,
         start_page: Some("Usage".into()),
         notify: false,
         keep_running: vec!["Ubuntu".into()],
@@ -76,7 +77,7 @@ fn the_settings_of_version_1_are_taken_over() {
         "LastUpdateCheck": "2026-12-01T10:00:00+05:30", "SkippedVersion": null, "SshConfigPath": "D:/ssh/config"
     }"#;
     fs::write(&old, text).unwrap();
-    let expected = Preferences { last_update_check: 0, usage_interval: 5, ..changed() };
+    let expected = Preferences { last_update_check: 0, usage_interval: 5, turn_wsl_off: false, ..changed() };
     assert_eq!(Preferences::load(Some(&path)), expected);
     assert_eq!(fs::read_to_string(&old).unwrap(), text);
 

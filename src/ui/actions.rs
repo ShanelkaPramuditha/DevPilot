@@ -200,6 +200,10 @@ impl App {
     fn run(&mut self, ctx: &egui::Context, action: Action) {
         let label = action.label();
         let distro = |app: &App, name: &str| app.distros().iter().find(|d| d.name == name).cloned();
+        self.wsl_used |= matches!(
+            action,
+            Action::Terminal(_) | Action::Files(_) | Action::VsCode(_) | Action::Start(_) | Action::Restart(_)
+        );
         match action {
             Action::Terminal(name) => self.opened(ctx, label, platform::open_terminal(&name, "~")),
             Action::Install(name) => self.opened(ctx, label, platform::install(&name)),
