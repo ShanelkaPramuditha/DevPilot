@@ -20,3 +20,11 @@ _Avoid_: Compact, optimize, clean up
 
 **Sparse disk**:
 A **disk file** that gives freed space back to Windows by itself.
+
+**Clean up**:
+To delete caches and old files that nothing needs, in Windows or in a distribution. In a distribution this makes more **reclaimable space**; only **shrinking** gives it back to Windows.
+_Avoid_: Purge, optimize, shrink
+
+**Explore**:
+To look at what fills a drive, a folder or a distribution, by the space it takes there.
+_Avoid_: Analyze, browse

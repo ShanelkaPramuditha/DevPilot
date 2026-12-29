@@ -39,7 +39,7 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 | **Installed** | Right-click a distribution for every action; double-click it to open a terminal |
 | **Available** | Install a distribution from the WSL catalog |
 | **Usage** | See live CPU, memory, disk, processes and ports; free cached memory |
-| **Storage** | See what the disk file of each distribution takes, and shrink it to give free space back to Windows; clean up caches and old files in Windows or a distribution |
+| **Storage** | See what the disk file of each distribution takes, and shrink it to give free space back to Windows; clean up caches and old files in Windows or a distribution; explore what fills a drive, a folder or a distribution |
 | **Remote Access** | Follow three steps: an SSH server, access from your network, Tailscale |
 | **Dev Tools** | Choose Windows or a distribution at the top, then install, update or remove tools |
 | **SSH**, **SSH Keys** | Manage the hosts in your SSH config, your key pairs and ssh-agent |
@@ -127,6 +127,7 @@ src/
   core/                      Formatting, fuzzy search, versions and INI files
   wsl/                       Everything that talks to wsl.exe: distributions, settings, mounts, usage, storage, findings, the catalog
   cleanup/                   Caches and old files that can be deleted, in a distribution and in Windows
+  explore/                   What fills a drive, a folder or a distribution
   tools/                     Developer tools: the list, winget, and package managers in Linux
   ssh/                       The SSH config and keys
   remote/                    Remote access: the SSH server and Tailscale in Linux, the network of Windows

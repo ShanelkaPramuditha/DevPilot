@@ -1,5 +1,7 @@
 //! Finds out what fills a drive or folder.
 
+pub mod linux;
+
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
@@ -104,6 +106,8 @@ pub struct Scan {
     pub root: PathBuf,
     pub tree: Node,
     pub unreadable: u32,
+    /// The distribution that was scanned; none for a folder of Windows.
+    pub distro: Option<String>,
 }
 
 impl Scan {
@@ -129,7 +133,7 @@ pub fn scan(root: &Path, progress: &Progress) -> Result<Option<Scan>, String> {
     if progress.cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    Ok(Some(Scan { root: root.into(), tree, unreadable: progress.unreadable.load(Ordering::Relaxed) }))
+    Ok(Some(Scan { root: root.into(), tree, unreadable: progress.unreadable.load(Ordering::Relaxed), distro: None }))
 }
 
 struct Scanner<'a> {

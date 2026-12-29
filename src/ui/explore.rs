@@ -1,4 +1,4 @@
-//! The explorer of the Storage page: what fills a drive or folder.
+//! The explorer of the Storage page: what fills a drive, a folder or a distribution.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
 use super::widgets::{self, Badge, Item};
 use super::{App, Message, icons, theme};
 use crate::core::format;
-use crate::explore::{self, Kind, Progress, Scan, Way};
+use crate::explore::{self, Kind, Node, Progress, Scan, Way, linux};
 use crate::platform::{self, Drive, Pick};
 use crate::wsl::storage::docker_disk;
 
@@ -40,9 +40,16 @@ pub struct Explorer {
     selected: Option<Way>,
 }
 
+/// What to scan.
+#[derive(Clone)]
+enum Target {
+    Folder(PathBuf),
+    Distro(String),
+}
+
 /// What was clicked.
 enum Click {
-    Scan(PathBuf),
+    Scan(Target),
     Browse,
     Stop,
     Leave,
@@ -63,20 +70,21 @@ impl App {
 
     pub(super) fn explore_page(&mut self, ui: &mut Ui) {
         let idle = self.busy.is_none();
+        let running: Vec<String> = self.own_distros().filter(|d| d.running).map(|d| d.name.clone()).collect();
         let explorer = &mut self.storage.explorer;
         let click = if let Some(running) = &explorer.running {
             scanning(ui, running)
         } else if let Some(scan) = &explorer.scan {
             explorer.result(ui, scan, idle)
         } else {
-            explorer.start_page(ui)
+            explorer.start_page(ui, &running)
         };
 
         let ctx = ui.ctx().clone();
         let explorer = &mut self.storage.explorer;
         match click {
             None => {}
-            Some(Click::Scan(folder)) => self.scan(&ctx, folder),
+            Some(Click::Scan(target)) => self.scan(&ctx, target),
             Some(Click::Browse) => self.pick(&ctx, Pick::Folder, "Choose a folder to explore", |app, folder| {
                 app.storage.explorer.folder = folder.to_string_lossy().into_owned();
             }),
@@ -100,13 +108,20 @@ impl App {
         }
     }
 
-    fn scan(&mut self, ctx: &egui::Context, folder: PathBuf) {
+    fn scan(&mut self, ctx: &egui::Context, target: Target) {
+        let place = match &target {
+            Target::Folder(folder) => folder.display().to_string(),
+            Target::Distro(name) => name.clone(),
+        };
         let progress = Arc::new(Progress::default());
         let explorer = &mut self.storage.explorer;
-        explorer.running = Some(Running { place: folder.display().to_string(), progress: progress.clone() });
+        explorer.running = Some(Running { place, progress: progress.clone() });
         explorer.scan = None;
-        self.work(ctx, move |_| {
-            let result = explore::scan(&folder, &progress);
+        self.work(ctx, move |wsl| {
+            let result = match &target {
+                Target::Folder(folder) => explore::scan(folder, &progress),
+                Target::Distro(name) => linux::scan(wsl, name, &progress),
+            };
             Message::Then(Box::new(move |app, _| app.scanned(&progress, result)))
         });
     }
@@ -187,16 +202,19 @@ impl Explorer {
         }
     }
 
-    fn start_page(&mut self, ui: &mut Ui) -> Option<Click> {
+    fn start_page(&mut self, ui: &mut Ui, distros: &[String]) -> Option<Click> {
         let mut click = None;
         widgets::card(ui, |ui| {
-            ui.label("Choose a drive or a folder to see what fills it. A whole drive can take a few minutes.");
+            ui.label(
+                "Choose a drive, a folder or a running distribution to see what fills it. A whole drive can take a few \
+                 minutes.",
+            );
             ui.add_space(6.0);
             widgets::right_aligned(ui, |ui| {
                 let folder = PathBuf::from(self.folder.trim());
                 let ready = folder.is_absolute();
                 if widgets::primary_button(ui, icons::SEARCH, "Scan", "Scan the folder", ready).clicked() {
-                    click = Some(Click::Scan(folder.clone()));
+                    click = Some(Click::Scan(Target::Folder(folder.clone())));
                 }
                 if ui.button("Browse...").clicked() {
                     click = Some(Click::Browse);
@@ -204,7 +222,7 @@ impl Explorer {
                 let field = TextEdit::singleline(&mut self.folder).hint_text("A folder").desired_width(f32::INFINITY);
                 let field = ui.add(field);
                 if field.lost_focus() && ready && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                    click = Some(Click::Scan(folder));
+                    click = Some(Click::Scan(Target::Folder(folder)));
                 }
             });
         });
@@ -223,7 +241,7 @@ impl Explorer {
             };
             widgets::item(ui, &item, |ui| {
                 if widgets::icon_button(ui, icons::SEARCH, "Scan", &format!("Scan {name}"), true).clicked() {
-                    click = Some(Click::Scan(PathBuf::from(&drive.root)));
+                    click = Some(Click::Scan(Target::Folder(PathBuf::from(&drive.root))));
                 }
                 ui.scope(|ui| {
                     ui.set_max_width(160.0);
@@ -231,6 +249,21 @@ impl Explorer {
                     let colors = theme::palette(ui);
                     widgets::meter(ui, percent, if percent > 90.0 { colors.warning } else { colors.accent });
                 });
+            });
+        }
+        for name in distros {
+            let item = Item {
+                label: &format!("The files of {name}"),
+                selected: false,
+                badge: Badge::Letter(name, widgets::distro_color(name)),
+                title: name,
+                chips: &[],
+                detail: "The files in this distribution",
+            };
+            widgets::item(ui, &item, |ui| {
+                if widgets::icon_button(ui, icons::SEARCH, "Scan", &format!("Scan {name}"), true).clicked() {
+                    click = Some(Click::Scan(Target::Distro(name.clone())));
+                }
             });
         }
         click
@@ -252,7 +285,8 @@ impl Explorer {
                     click = Some(Click::Leave);
                 }
                 if widgets::icon_button(ui, icons::REFRESH, "Scan Again", "", true).clicked() {
-                    click = Some(Click::Scan(scan.root.clone()));
+                    let folder = || Target::Folder(scan.root.clone());
+                    click = Some(Click::Scan(scan.distro.clone().map_or_else(folder, Target::Distro)));
                 }
             });
         });
@@ -292,10 +326,15 @@ impl Explorer {
             {
                 click = Some(Click::Show(path.clone()));
             }
-            if widgets::icon_button(ui, icons::TRASH, "Delete...", "", idle && selected.is_some()).clicked()
+            // Nothing in Linux could be brought back.
+            if scan.distro.is_none()
+                && widgets::icon_button(ui, icons::TRASH, "Delete...", "", idle && selected.is_some()).clicked()
                 && let Some((way, ..)) = &selected
             {
                 click = Some(Click::Delete(way.to_vec()));
+            }
+            if let Some((_, node, _)) = &selected {
+                widgets::text(ui, format!("{} · {}", node.name, format::size(Some(node.bytes))));
             }
         });
         ui.add_space(4.0);
@@ -304,7 +343,7 @@ impl Explorer {
         click.or(picked)
     }
 
-    fn folders(&self, ui: &mut Ui, open: &explore::Node) -> Option<Click> {
+    fn folders(&self, ui: &mut Ui, open: &Node) -> Option<Click> {
         let mut click = None;
         if open.children.is_empty() {
             widgets::placeholder(ui, icons::FOLDER, "Nothing is in this folder", "");
@@ -382,7 +421,11 @@ fn rows(ui: &mut Ui, count: usize, mut row: impl FnMut(&mut Ui, usize)) {
 fn scanning(ui: &mut Ui, running: &Running) -> Option<Click> {
     let files = running.progress.files.load(Ordering::Relaxed);
     let bytes = running.progress.bytes.load(Ordering::Relaxed);
-    let text = format!("{files} files, {} so far", format::size(Some(bytes)));
+    // A distribution only answers at the end.
+    let text = match files {
+        0 => "This can take a few minutes.".into(),
+        _ => format!("{files} files, {} so far", format::size(Some(bytes))),
+    };
     widgets::placeholder(ui, "", &format!("Scanning {}...", running.place), &text);
     ui.add_space(10.0);
     let stop =

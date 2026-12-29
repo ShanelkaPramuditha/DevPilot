@@ -1,9 +1,11 @@
 //! What fills a drive or folder.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use devpilot::explore::{Kind, Node, Progress, Scan, is_within, scan, why_keep};
+use devpilot::explore::{Kind, Node, Progress, Scan, is_within, linux, scan, why_keep};
 
 const MB: usize = 1 << 20;
 
@@ -108,4 +110,44 @@ fn distributions_and_the_system_are_kept() {
     assert!(reason("/windows/temp/x").is_some() && reason("/users").is_some() && reason("/users/me").is_some());
     assert_eq!(reason("/users/me/downloads"), None);
     assert_eq!(reason("/data/wsl2"), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_script_finds_the_same_in_linux() {
+    let (root, scan, _) = example("linux");
+    write(&root, "with space/two  words", 4 * MB);
+    let folder = root.to_string_lossy();
+    let args = ["-s", "--", "1024", &folder];
+    let output = devpilot::process::run("sh".as_ref(), &args, Some(linux::SCRIPT), None).unwrap();
+    let tree = linux::tree("Ubuntu", &folder, output.stdout.lines());
+
+    assert_eq!(&*tree.name, "Ubuntu");
+    let names: Vec<_> = tree.children.iter().map(|child| (&*child.name, child.kind)).collect();
+    // The last one is the space of the folder itself.
+    let expected = ["videos", "with space", "backup.zip", "many", "Small files"];
+    assert_eq!(names.iter().map(|(name, _)| *name).collect::<Vec<_>>(), expected);
+    assert_eq!(names[2].1, Kind::File);
+    assert_eq!(&*tree.children[1].children[0].name, "two  words");
+    assert_eq!(tree.children[3].children[0].kind, Kind::Rest);
+    // Linux also counts the folders themselves.
+    let without = scan.tree.bytes + (4 << 20);
+    assert!((without..without + (300 << 10)).contains(&tree.bytes), "{} and {without}", tree.bytes);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_distribution_is_scanned_from_inside() {
+    let (wsl, calls) = support::wsl(|_, _| {
+        support::ok("f 3072 /home/me/film.mp4\nd 4096 /home/me\nd 4096 /home\nd 2048 /usr\nd 8192 /\nnoise\n")
+    });
+    let scan = linux::scan(&wsl, "Ubuntu", &Progress::default()).unwrap().unwrap();
+    assert_eq!(*calls.lock().unwrap(), ["--distribution Ubuntu --user root --exec sh -s -- 1024 /"]);
+    assert_eq!(
+        sizes(&scan.tree),
+        [("home", Kind::Folder, 4), ("usr", Kind::Folder, 2), ("Small files", Kind::Rest, 2)]
+    );
+    assert_eq!(scan.tree.bytes, 8 << 20);
+    assert!(scan.path(&scan.tree.largest(1)[0]).unwrap().ends_with("home/me/film.mp4"));
+    assert_eq!(scan.distro.as_deref(), Some("Ubuntu"));
 }

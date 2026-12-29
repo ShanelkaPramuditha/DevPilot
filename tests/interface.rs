@@ -787,3 +787,22 @@ fn deleting_from_the_explorer_asks_first() {
     assert!(root.join("backup.zip").exists());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_distribution_can_be_explored_but_not_changed() {
+    let (mut harness, _) = app(|args, stdin| match args {
+        _ if stdin.contains("du -akx") => ok("f 3072 /home/film.mp4\nd 3072 /home\nd 3072 /\n"),
+        _ => ok(LIST),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.run_steps(3);
+    harness.get_by_label("Explore").click();
+    harness.run_steps(3);
+    // Scanning would start Debian.
+    assert!(harness.query_by_label("Scan Debian").is_none());
+    harness.get_by_label("Scan Ubuntu").click();
+    wait_for(&mut harness, "home, folder, 3 MB");
+    assert!(harness.query_by_label("Show in File Explorer").is_some());
+    assert!(harness.query_by_label("Delete...").is_none());
+}
