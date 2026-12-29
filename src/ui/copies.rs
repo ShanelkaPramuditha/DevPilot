@@ -52,7 +52,8 @@ impl CloneForm {
         let original = self.original;
         let busy = format!("Cloning {} as {}... this can take several minutes.", original.name, plan.name);
         let done = format!("{} is a copy of {}", plan.name, original.name);
-        app.change(ctx, busy, done, move |wsl| wsl.clone_distro(&original, &plan));
+        let name = original.name.clone();
+        app.change_stopped(ctx, name, busy, done, move |wsl, _| wsl.clone_distro(&original, &plan));
         None
     }
 }
@@ -126,9 +127,19 @@ impl App {
         let pick = Pick::Save(format!("{distro}.{extension}"), kind);
         let ctx_later = ctx.clone();
         self.pick(ctx, pick, &format!("Export {distro}"), move |app, file| {
-            let done = format!("{distro} was exported to {}", file.display());
-            let busy = format!("Exporting {distro}... this can take several minutes.");
-            app.change(&ctx_later, busy, done, move |wsl| wsl.export(&distro, &file));
+            let is_running = app.distros().iter().any(|d| d.name == distro && d.running);
+            let title = format!("Export {distro}?");
+            let export = move |app: &mut App, ctx: &egui::Context| {
+                let done = format!("{distro} was exported to {}", file.display());
+                let busy = format!("Exporting {distro}... this can take several minutes.");
+                app.change_stopped(ctx, distro, busy, done, move |wsl, distro| wsl.export(distro, &file));
+            };
+            if is_running {
+                let text = "It will be stopped while it is exported. Programs running in it will be closed.";
+                app.ask(&title, text, "Stop and Export", export);
+            } else {
+                export(app, &ctx_later);
+            }
         });
     }
 }

@@ -12,7 +12,7 @@ use super::mounts::MountsDialog;
 use super::settings::SettingsDialog;
 use super::{App, Dialog, Message};
 use crate::platform;
-use crate::wsl::Distro;
+use crate::wsl::{Distro, Wsl};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -226,7 +226,7 @@ impl App {
             Action::Convert(name, version) => {
                 let busy = format!("Converting {name} to WSL {version}... this can take several minutes.");
                 let done = format!("{name} uses WSL {version}");
-                self.change(ctx, busy, done, move |wsl| wsl.set_version(&name, version));
+                self.change_stopped(ctx, name, busy, done, move |wsl, name| wsl.set_version(name, version));
             }
             Action::Unregister(name) => {
                 let done = format!("{name} was unregistered");
@@ -234,7 +234,7 @@ impl App {
             }
             Action::CleanUp(name) => CleanUpDialog::open(self, ctx, Place::Distro(name)),
             Action::CleanUpWindows => CleanUpDialog::open(self, ctx, Place::Windows),
-            Action::Shrink(name) => self.shrink(ctx, name, false),
+            Action::Shrink(name) => self.shrink(ctx, name, false, String::new()),
             Action::InstallWsl => self.operate(
                 ctx,
                 "Installing WSL. Follow the console window...",
@@ -252,8 +252,13 @@ impl App {
                 },
             ),
             Action::UpdateWsl => {
-                let update =
-                    |_: &crate::wsl::Wsl| platform::update_wsl()?.wait().map(drop).map_err(|error| error.to_string());
+                let keep = self.settings.keep_running.clone();
+                let update = move |wsl: &Wsl| {
+                    // It stops all distributions.
+                    wsl.keeping(None, &keep, |_| {
+                        platform::update_wsl()?.wait().map(drop).map_err(|error| error.to_string())
+                    })
+                };
                 self.operate(ctx, "Updating WSL. Follow the console window...", update, |app, ctx, ()| {
                     app.check_wsl_version(ctx);
                 });
@@ -288,9 +293,22 @@ impl App {
         ctx: &egui::Context,
         busy: String,
         done: String,
-        task: impl FnOnce(&crate::wsl::Wsl) -> Result<(), String> + Send + 'static,
+        task: impl FnOnce(&Wsl) -> Result<(), String> + Send + 'static,
     ) {
         self.operate(ctx, &busy, task, |app, _, ()| app.status = done);
+    }
+
+    /// The same for a command that stops the distribution. One that is kept running starts again afterwards.
+    pub(super) fn change_stopped(
+        &mut self,
+        ctx: &egui::Context,
+        name: String,
+        busy: String,
+        done: String,
+        task: impl FnOnce(&Wsl, &str) -> Result<(), String> + Send + 'static,
+    ) {
+        let keep = self.settings.keep_running.clone();
+        self.change(ctx, busy, done, move |wsl| wsl.keeping(Some(&name), &keep, |wsl| task(wsl, &name)));
     }
 
     /// Follows a window that was opened: the distribution starts with it, and may stop or be new

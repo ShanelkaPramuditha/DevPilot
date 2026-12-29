@@ -189,6 +189,24 @@ impl Wsl {
         Err(format!("{distro} did not start within 15 seconds."))
     }
 
+    /// Does something that stops one distribution, or all of them without `stops`. Those in `keep` that ran
+    /// before are started again afterwards, also when it failed.
+    pub fn keeping<T, E: From<String>>(
+        &self,
+        stops: Option<&str>,
+        keep: &[String],
+        task: impl FnOnce(&Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let is_stopped = |d: &Distro| d.running && stops.is_none_or(|name| name == d.name) && keep.contains(&d.name);
+        let ran: Vec<Distro> =
+            if keep.is_empty() { Vec::new() } else { self.list()?.into_iter().filter(is_stopped).collect() };
+        let result = task(self);
+        let started = ran.iter().map(|d| self.start(&d.name)).collect::<Result<Vec<_>, _>>();
+        let value = result?;
+        started.map_err(|error| E::from(format!("It is done, but then: {error}")))?;
+        Ok(value)
+    }
+
     pub fn restart(&self, distro: &str) -> Result<(), String> {
         self.stop(distro)?;
         self.start(distro)

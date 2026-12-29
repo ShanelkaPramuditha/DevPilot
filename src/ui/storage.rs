@@ -174,7 +174,8 @@ impl App {
         }
     }
 
-    pub(super) fn shrink(&mut self, ctx: &egui::Context, name: String, shut_down: bool) {
+    /// `before` is what was done before it, for the message at the end.
+    pub(super) fn shrink(&mut self, ctx: &egui::Context, name: String, shut_down: bool, before: String) {
         let keep = self.settings.keep_running.clone();
         let distro = name.clone();
         let task = move |wsl: &crate::wsl::Wsl| match wsl.shrink(&distro, shut_down, &keep) {
@@ -183,15 +184,17 @@ impl App {
         };
         let busy = format!("Shrinking the disk of {name}... this can take several minutes.");
         self.operate(ctx, &busy, task, move |app, _, result| match result {
-            Ok(0) => app.status = format!("The disk file of {name} is already as small as it can be."),
-            Ok(freed) => app.status = format!("Windows got {} back from {name}.", format::size(Some(freed))),
+            Ok(0) => app.status = format!("{before}The disk file of {name} is already as small as it can be."),
+            Ok(freed) => {
+                app.status = format!("{before}Windows got {} back from {name}.", format::size(Some(freed)));
+            }
             Err(ShrinkError::InUse) => {
                 let text = format!(
                     "Something still uses the disk of {name}. WSL can be shut down first, which stops ALL \
                      distributions and their running programs."
                 );
                 app.ask("Shut down WSL and try again?", &text, "Shut Down and Shrink", move |app, ctx| {
-                    app.shrink(ctx, name, true);
+                    app.shrink(ctx, name, true, before);
                 });
             }
             Err(_) => {

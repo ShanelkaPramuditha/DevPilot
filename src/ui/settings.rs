@@ -9,8 +9,8 @@ use super::copies::field;
 use super::{App, Dialog, theme, widgets};
 use crate::core::format;
 use crate::platform::{self, Pick};
-use crate::wsl::Distro;
 use crate::wsl::settings::{self, Config, Definition, Kind, normalize_size};
+use crate::wsl::{Distro, Wsl};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -64,7 +64,7 @@ impl SettingsDialog {
         };
         let busy = format!("Reading the settings of {name}...");
         // The error is shown in the dialog, in place of the settings.
-        let read = move |wsl: &crate::wsl::Wsl| {
+        let read = move |wsl: &Wsl| {
             let read = || Ok(Config::new(settings::for_distro(&wsl.users(&name)?), &wsl.read_conf(&name)?));
             Ok(read())
         };
@@ -285,12 +285,13 @@ impl SettingsDialog {
     }
 
     fn set_sparse(app: &mut App, ctx: &egui::Context, name: String, sparse: bool, force: bool) {
-        let distro = name.clone();
+        let (distro, keep) = (name.clone(), app.settings.keep_running.clone());
         // Some WSL versions refuse until they are forced; the user decides.
-        let task = move |wsl: &crate::wsl::Wsl| match wsl.set_sparse(&distro, sparse, force) {
-            Err(error) if !force && error.contains("allow-unsafe") => Ok(Some(error)),
-            result => result.map(|()| None),
-        };
+        let task =
+            move |wsl: &Wsl| match wsl.keeping(Some(&distro), &keep, |wsl| wsl.set_sparse(&distro, sparse, force)) {
+                Err(error) if !force && error.contains("allow-unsafe") => Ok(Some(error)),
+                result => result.map(|()| None),
+            };
         app.operate(ctx, "Changing the disk...", task, move |app, _, refused| match refused {
             Some(message) => {
                 let text = format!("{message}\n\nExport a backup first if the data is important.");
@@ -312,10 +313,11 @@ impl SettingsDialog {
         name: String,
         busy: &str,
         done: String,
-        task: impl FnOnce(&crate::wsl::Wsl, &str) -> Result<(), String> + Send + 'static,
+        task: impl FnOnce(&Wsl, &str) -> Result<(), String> + Send + 'static,
     ) {
-        let task = move |wsl: &crate::wsl::Wsl| {
-            task(wsl, &name)?;
+        let keep = app.settings.keep_running.clone();
+        let task = move |wsl: &Wsl| {
+            wsl.keeping(Some(&name), &keep, |wsl| task(wsl, &name))?;
             Ok(wsl.list()?.into_iter().find(|d| d.name == name))
         };
         app.operate(ctx, busy, task, |app, _, distro| {
@@ -386,7 +388,8 @@ impl SettingsDialog {
 
         // Without a distribution there is only WSL as a whole to restart.
         let shut_down = shared.is_some() || name.is_none();
-        let job = SaveJob { name, conf, shared, restart, shut_down, close };
+        let keep = app.settings.keep_running.clone();
+        let job = SaveJob { name, conf, shared, restart, shut_down, close, keep };
         if restart && shut_down {
             let text = "The settings of all distributions apply after WSL is shut down. This stops ALL running \
                         distributions.";
@@ -405,6 +408,8 @@ struct SaveJob {
     restart: bool,
     shut_down: bool,
     close: bool,
+    /// The distributions that are kept running.
+    keep: Vec<String>,
 }
 
 impl SaveJob {
@@ -416,7 +421,7 @@ impl SaveJob {
             _ => "Saved. Shut down WSL to apply the changes.".to_string(),
         };
         // The files that were written count as saved, also when the restart fails.
-        let task = move |wsl: &crate::wsl::Wsl| {
+        let task = move |wsl: &Wsl| {
             let mut written = (false, false);
             let result = self.write(wsl, &mut written);
             Ok((written, result))
@@ -441,7 +446,7 @@ impl SaveJob {
         });
     }
 
-    fn write(&self, wsl: &crate::wsl::Wsl, (conf_written, shared_written): &mut (bool, bool)) -> Result<(), String> {
+    fn write(&self, wsl: &Wsl, (conf_written, shared_written): &mut (bool, bool)) -> Result<(), String> {
         if let (Some(name), Some(text)) = (&self.name, &self.conf) {
             wsl.write_conf(name, text)?;
             *conf_written = true;
@@ -453,10 +458,11 @@ impl SaveJob {
         if !self.restart {
             return Ok(());
         }
-        if self.shut_down {
-            wsl.shutdown()?;
-        } else if let Some(name) = &self.name {
-            wsl.stop(name)?;
+        // This one is started in any case.
+        let others: Vec<String> = self.keep.iter().filter(|kept| Some(*kept) != self.name.as_ref()).cloned().collect();
+        match &self.name {
+            Some(name) if !self.shut_down => wsl.stop(name)?,
+            _ => wsl.keeping(None, &others, |wsl| wsl.shutdown())?,
         }
         self.name.as_ref().map_or(Ok(()), |name| wsl.start(name))
     }

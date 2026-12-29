@@ -163,7 +163,8 @@ impl App {
                 app.inform("Not everything could be deleted", &cleaned.problems.join("\n"));
             }
             if shrink {
-                app.shrink(ctx, name, false);
+                let cleaned = std::mem::take(&mut app.status);
+                app.shrink(ctx, name, false, format!("{cleaned} "));
             }
         });
     }
@@ -175,5 +176,8 @@ fn describe(place: &str, cleaned: &Cleaned) -> String {
         1 => " One file is in use and was left alone.".into(),
         count => format!(" {count} files are in use and were left alone."),
     };
-    format!("Cleaned up {} in {place}.{skipped}", format::size(Some(cleaned.freed)))
+    match cleaned.freed {
+        0 => format!("Nothing was freed in {place}.{skipped}"),
+        freed => format!("Cleaned up {} in {place}.{skipped}", format::size(Some(freed))),
+    }
 }

@@ -108,19 +108,13 @@ impl Wsl {
         if !self.can_shrink() {
             return Err(ShrinkError::TooOld);
         }
-        let stopped = |d: &Distro| d.running && (shut_down || d.name == distro) && keep.contains(&d.name);
-        let start_again: Vec<Distro> = self.list()?.into_iter().filter(stopped).collect();
-
-        let size = || self.runner.storage(distro).disk_bytes.unwrap_or(0);
-        let before = size();
-        let stop = if shut_down { self.shutdown() } else { self.stop(distro) };
-        let shrunk = stop.and_then(|()| self.command(&["--manage", distro, "--compact"]));
-        let freed = before.saturating_sub(size());
-
-        let started = start_again.iter().map(|d| self.start(&d.name)).collect::<Result<Vec<_>, _>>();
-        shrunk?;
-        started.map_err(|error| ShrinkError::Failed(format!("The disk file was shrunk, but then: {error}")))?;
-        Ok(freed)
+        self.keeping((!shut_down).then_some(distro), keep, |wsl| {
+            let size = || wsl.runner.storage(distro).disk_bytes.unwrap_or(0);
+            let before = size();
+            if shut_down { wsl.shutdown() } else { wsl.stop(distro) }?;
+            wsl.command(&["--manage", distro, "--compact"])?;
+            Ok(before.saturating_sub(size()))
+        })
     }
 }
 
