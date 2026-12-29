@@ -2,6 +2,7 @@
 
 pub mod cleanup;
 pub mod core;
+pub mod docker;
 pub mod explore;
 pub mod http;
 pub mod platform;

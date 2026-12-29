@@ -1056,3 +1056,58 @@ fn the_buttons_of_a_distribution_say_what_they_do_when_the_mouse_is_over_them() 
         wait(&mut harness, name, |harness| harness.query_all_by_label(name).count() == 2);
     }
 }
+
+const DOCKER: &str = r#"--- info ---
+29.10.2|4|16868573184|Ubuntu 24.04.5 LTS
+--- containers ---
+{"Command":"\"nginx\"","ID":"f482b7ac","Image":"nginx:1.29","Mounts":"pgdata","Names":"web","Networks":"bridge","Ports":"0.0.0.0:8080->80/tcp","Status":"Up 5 minutes"}
+{"Command":"\"job\"","ID":"3f6781ef","Image":"demo/app:1.0","Mounts":"","Names":"job","Networks":"none","Ports":"","Status":"Exited (3) 2 hours ago"}
+--- stats ---
+{"BlockIO":"0B / 0B","CPUPerc":"40.00%","ID":"f482b7ac","MemUsage":"120MiB / 15.71GiB","NetIO":"1.2kB / 3MB","PIDs":"7"}
+--- networks ---
+{"Driver":"bridge","ID":"05b2","Name":"bridge","Scope":"local"}
+"#;
+const DOCKER_SIZES: &str = r#"{"Active":"1","Reclaimable":"0B (0%)","Size":"5GB","TotalCount":"2","Type":"Local Volumes"}
+{"Images":[{"Containers":"1","CreatedSince":"2 weeks ago","Repository":"nginx","Size":"190MB","Tag":"1.29"}],"Volumes":[{"Driver":"local","Links":"1","Name":"pgdata","Size":"5GB"}]}
+"#;
+
+fn docker_answer(args: &[&str], stdin: &str) -> devpilot::wsl::Output {
+    match args {
+        ["--list", ..] => ok(LIST),
+        _ if stdin.contains("docker logs") => ok(&format!("ready\nid {}\n", args[args.len() - 1])),
+        _ if stdin.contains("docker system df") => ok(DOCKER_SIZES),
+        _ if stdin.contains("docker stats") => ok(DOCKER),
+        _ => ok(""),
+    }
+}
+
+#[test]
+fn containers_volumes_and_logs_of_docker_are_shown() {
+    let (mut harness, _) = app(docker_answer);
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "web, Up 5 minutes");
+    wait_for(&mut harness, "job, Exited (3) 2 hours ago");
+    wait_for(&mut harness, "pgdata, 4.7 GB, web");
+
+    harness.get_by_role_and_label(Button, "Logs of web").click();
+    wait_for(&mut harness, "id f482b7ac");
+    harness.run_steps(5);
+    harness.get_by_label("Close").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("id f482b7ac").is_none());
+}
+
+#[test]
+fn a_stopped_distribution_is_only_asked_about_docker_after_a_click() {
+    let (mut harness, calls) = app(|args, stdin| match args {
+        ["--list", ..] => ok("  NAME STATE VERSION\n* Debian Stopped 2\n"),
+        _ => docker_answer(args, stdin),
+    });
+    wait_for(&mut harness, "Debian, stopped");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "Debian is stopped");
+    assert!(!calls.lock().unwrap().iter().any(|call| call.contains("--distribution")));
+    harness.get_by_label("Start Debian").click();
+    wait(&mut harness, "the start", |_| called(&calls, "--distribution Debian --exec sleep infinity"));
+}

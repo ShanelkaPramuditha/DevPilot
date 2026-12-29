@@ -18,7 +18,7 @@ use crate::wsl::usage::{Details, Snapshot, VmUsage};
 const HISTORY: usize = 120;
 
 /// The seconds between measurements; zero measures only when asked.
-const INTERVALS: [(u64, &str); 4] =
+pub const INTERVALS: [(u64, &str); 4] =
     [(2, "Every 2 seconds"), (5, "Every 5 seconds"), (10, "Every 10 seconds"), (0, "When I click Refresh")];
 
 const DISTROS: [(&str, f32); 5] =
@@ -384,7 +384,7 @@ fn summary(snapshot: &Snapshot) -> String {
     parts.join(" · ")
 }
 
-fn tile(ui: &mut Ui, title: &str, value: &str, add: impl FnOnce(&mut Ui)) {
+pub fn tile(ui: &mut Ui, title: &str, value: &str, add: impl FnOnce(&mut Ui)) {
     widgets::card(ui, |ui| {
         ui.weak(title);
         ui.label(RichText::new(value).font(theme::semibold(22.0)));

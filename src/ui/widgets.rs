@@ -1,8 +1,8 @@
 //! Small pieces the pages share.
 
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, ComboBox, FontId, Label, Layout, Rect, Response, RichText, Role, Sense,
-    Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    self, Align, Align2, Button, Color32, ComboBox, FontId, Label, Layout, Rect, Response, RichText, Role, ScrollArea,
+    Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
 use super::{icons, theme};
@@ -414,6 +414,18 @@ pub fn meter(ui: &mut Ui, percent: f64, color: Color32) {
     ui.painter().rect_filled(rect, 3.0, theme::palette(ui).track);
     let filled = Rect::from_min_size(rect.min, vec2(rect.width() * (percent / 100.0) as f32, rect.height()));
     ui.painter().rect_filled(filled, 3.0, color);
+}
+
+/// Lines a program wrote, the newest in view until the user scrolls up.
+pub fn output<'a>(ui: &mut Ui, count: usize, line: impl Fn(usize) -> &'a str) {
+    let font = FontId::monospace(12.0);
+    let height = ui.fonts_mut(|fonts| fonts.row_height(&font));
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ScrollArea::both().stick_to_bottom(true).auto_shrink(false).show_rows(ui, height, count, |ui, rows| {
+        for index in rows {
+            ui.add(Label::new(RichText::new(line(index)).font(font.clone())).extend());
+        }
+    });
 }
 
 /// A message in place of a page's content. Without an icon it is work in progress.
