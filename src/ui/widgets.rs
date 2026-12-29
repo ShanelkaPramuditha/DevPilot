@@ -167,7 +167,8 @@ fn labelled_button(ui: &mut Ui, icon: &str, text: &str, name: &str, enabled: boo
     let response = ui.add_enabled(enabled, if primary { button.fill(fill).stroke(Stroke::NONE) } else { button });
     let name = if name.is_empty() { text } else { name };
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
-    if text.is_empty() { response.on_hover_text(name) } else { response }
+    // Also while it cannot be used, as the picture alone does not say what it is.
+    if text.is_empty() { response.on_hover_text(name).on_disabled_hover_text(name) } else { response }
 }
 
 /// A button with three dots that opens a menu.

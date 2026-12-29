@@ -186,11 +186,7 @@ impl App {
             chips: &chips,
             detail: &detail.join(" · "),
         };
-        let wide = ui.available_width() > 760.0;
-        let (buttons, more): (Vec<_>, Vec<_>) = Action::all(distro).into_iter().partition(|action| {
-            // Without room for these they are in the menu.
-            action.has_button() && (wide || !matches!(action, Action::VsCode(_) | Action::Files(_)))
-        });
+        let (buttons, more): (Vec<_>, Vec<_>) = Action::all(distro).into_iter().partition(Action::has_button);
         widgets::item(ui, &item, |ui| {
             widgets::more_menu(ui, &format!("More actions for {}", distro.name), |ui| self.menu(ui, more, request));
             for action in buttons.into_iter().rev() {
@@ -198,11 +194,11 @@ impl App {
                 let clicked = match action {
                     Action::Terminal(_) => {
                         let name = format!("Open Terminal in {}", distro.name);
-                        widgets::primary_button(ui, icon, "Terminal", &name, enabled).clicked()
+                        widgets::primary_button(ui, icon, "", &name, enabled).clicked()
                     }
                     Action::Start(_) | Action::Stop(_) => {
                         let name = format!("{} {}", action.label(), distro.name);
-                        widgets::icon_button(ui, icon, action.label(), &name, enabled).clicked()
+                        widgets::icon_button(ui, icon, "", &name, enabled).clicked()
                     }
                     _ => {
                         let name = format!("{} ({})", action.label(), distro.name);
