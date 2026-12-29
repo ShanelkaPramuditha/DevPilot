@@ -10,16 +10,16 @@ stops for your approval at the important points. You start them by typing the co
 | Command | Takes you from | Uses |
 |---|---|---|
 | `/build-feature <idea or issue>` | An idea to reviewed code | `grill-with-docs`, `to-spec`, `to-tickets`, `implement`, `tdd` |
-| `/fix-bug <symptom or issue>` | A bug report to a tested fix | `diagnosing-bugs`, `dotnet-testability`, `dotnet-pinvoke` |
-| `/improve-code [area]` | Messy code to a cleaner design with the same behaviour | `improve-codebase-architecture`, `codebase-design`, `csharp-refactoring` |
+| `/fix-bug <symptom or issue>` | A bug report to a tested fix | `diagnosing-bugs` |
+| `/improve-code [area]` | Messy code to a cleaner design with the same behaviour | `improve-codebase-architecture`, `codebase-design` |
 | `/ship-release [version]` | `main` to a published release | [RELEASING.md](../../RELEASING.md) |
 
 Their shared rules are in [docs/agents/workflow.md](../../docs/agents/workflow.md). For incoming issues, use `/triage`.
 
 ## Individual skills
 
-Use these on their own when you want a single step. They are unmodified copies of upstream skills (both
-MIT, see [licenses](licenses)), chosen to fit a WPF/.NET app; only the Codex-specific `agents/` metadata was
+Use these on their own when you want a single step. They are unmodified copies of upstream skills (MIT,
+see [licenses](licenses)); only the Codex-specific `agents/` metadata was
 left out.
 
 ### From [mattpocock/skills](https://github.com/mattpocock/skills)
@@ -43,18 +43,6 @@ Commit `558baad362af1352fb24c7998d758ba15ed8d581`.
 | `codebase-design` | Design modules with small interfaces | You or Claude |
 
 `tdd` and `implement` mention a `code-review` skill: that is Claude Code's built-in one.
-
-### From [dotnet/skills](https://github.com/dotnet/skills)
-
-Commit `33c0c744b09ba5c8c0f73b0ec12cbedbc8806412`.
-
-| Skill | Use it for |
-|---|---|
-| `csharp-refactoring` | Behaviour-preserving refactors, such as splitting up the `MainWindow` partial classes |
-| `dotnet-pinvoke` | Win32 calls (`SleepBlocker`, `SystemInfo`, `WindowAttention`) |
-| `dotnet-testability` | Making code that uses processes, files or the clock testable |
-
-These mention other skills from the same repository that are not installed here.
 
 ## Updating
 

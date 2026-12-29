@@ -1,8 +1,8 @@
-<img src="Assets/DevPilot.png" alt="DevPilot logo" width="96" align="right">
+<img src="assets/logo.png" alt="DevPilot logo" width="96" align="right">
 
 # DevPilot
 
-DevPilot is a Windows desktop app (WPF, .NET 10) for developers who work with WSL:
+DevPilot is a small, fast Windows desktop app (written in Rust) for developers who work with WSL:
 
 - **WSL:** install WSL and Linux distributions; start, stop, restart, clone, export/import and configure them
   (wsl.conf, .wslconfig resource limits, disk size); mount Windows folders; live CPU, memory, disk and port usage.
@@ -28,6 +28,7 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 | ARM | `DevPilot-<version>-win-arm64-setup.exe` | `DevPilot-<version>-win-arm64-portable.zip` |
 
 - The installer needs no admin rights. If Windows SmartScreen warns about an unrecognised app, choose **More info → Run anyway**.
+- DevPilot is one small program that needs nothing else, no .NET or web view.
 - An installed copy updates itself. A portable copy tells you about a new version, and you download it yourself.
 
 ## Using DevPilot
@@ -49,10 +50,9 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 | Ctrl+K or Ctrl+Shift+P | Command palette: find any page, action, distribution or SSH host |
 | Ctrl+, | Settings |
 | F5 | Refresh |
-| Ctrl+1, Ctrl+2, Ctrl+3 | Installed, Available, Usage |
+| Ctrl+1 to Ctrl+7 | The pages, in the order of the sidebar |
 | Ctrl+F | Search available distributions |
 | Enter | Open a terminal in the selected distribution (Installed page) |
-| Shift+F10 | Actions menu for the selected row |
 
 ### Files and settings DevPilot changes
 
@@ -60,7 +60,7 @@ Apart from its own preferences, DevPilot changes your PC and distributions only 
 
 | Where | What | Backup |
 |---|---|---|
-| `%LocalAppData%\DevPilot\settings.json` | DevPilot's own preferences | No |
+| `%LocalAppData%\DevPilot\rust-settings.json` | DevPilot's own preferences; those of version 1 (`settings.json`) are taken over the first time | No |
 | `%UserProfile%\.ssh\config`, or the file you chose | SSH hosts | Yes |
 | `%UserProfile%\.ssh` | SSH keys you create; keys you delete go to the Recycle Bin | No |
 | Windows `ssh-agent` service | Set to start automatically, if you turn it on from the SSH Keys page | No |
@@ -87,114 +87,83 @@ Stop-Service ssh-agent; Set-Service ssh-agent -StartupType Disabled
 
 ## Build, run and test
 
-You need Windows and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), version 10.0.402 or a later 10.0
-release (set in `global.json`).
+You need [Rust](https://rustup.rs) 1.92 or later, and on Windows the C++ build tools that its installer offers.
 
 ```powershell
-dotnet build DevPilot.sln
-dotnet run
-dotnet watch                   # run and restart on changes
-dotnet test DevPilot.sln
+cargo run
+cargo test
+cargo build --release     # target\release\devpilot.exe
 ```
 
-Local builds do not check for DevPilot updates, because they do not know where releases are published. To turn the check on, set
-`RepositoryUrl` in `Directory.Build.props`.
+The tests need neither Windows nor WSL. On Linux, `cargo run` also opens the interface; it uses a program called `wsl`
+from `PATH`, which can be a script that prints example output.
 
-In VS Code the same commands are available as tasks (**Terminal → Run Task**: `watch`, `build`, `test`).
+Local builds do not check for DevPilot updates, because they do not know where releases are published. The Release
+workflow sets `DEVPILOT_REPOSITORY` (such as `owner/name`) and `DEVPILOT_VERSION` when it builds.
+
+In VS Code the same commands are available as tasks (**Terminal → Run Task**: `run`, `build`, `test`).
 
 ## Code quality checks
 
-Every build runs the .NET analyzers and the code-style rules in `.editorconfig`. Git hooks
-([Husky.Net](https://alirezanet.github.io/Husky.Net/), configured in `.husky/task-runner.json`) enforce them:
+CI runs these for every pull request. Run them before you push:
 
-| When | What runs |
-|---|---|
-| `git commit` | Formats the staged `.cs` files with `dotnet format` and re-stages them, then, if code or project files are staged, builds the solution in Release with warnings as errors (compile errors, analyzer findings, code style) |
-| `git push` | Runs all tests |
-
-The hooks install themselves on the first build of a fresh clone (or run `dotnet tool restore` and `dotnet husky install`).
-CI runs the same checks, so nothing is skipped by committing without them.
-
-- Format everything by hand: `dotnet format DevPilot.sln`
-- Skip the hooks once (for example a work-in-progress commit): `git commit --no-verify`, `git push --no-verify`
-- Turn the hooks off on a machine: set the environment variable `HUSKY=0`
+```powershell
+cargo fmt --check                                      # cargo fmt corrects it
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
 
 ## Repository layout
 
 ```
-DevPilot.sln
-Directory.Build.props        Settings shared by both projects (framework, version, authors, code analysis)
-.editorconfig                Formatting and code-style rules, enforced by the build
-global.json                  .NET SDK version
-dotnet-tools.json            .NET tools used by the repository (Husky.Net)
-.husky/                      Git hooks: pre-commit (format, lint, build) and pre-push (tests)
-.vscode/                     VS Code tasks and editor settings
+Cargo.toml                   The package and its dependencies
+build.rs                     Gives DevPilot.exe its icon and version details
+.cargo/config.toml           Makes the Visual C++ runtime part of the program
+assets/                      The icon, the logo and the icon font
+src/
+  main.rs                    Opens the window
+  core/                      Formatting, fuzzy search, versions and INI files
+  wsl/                       Everything that talks to wsl.exe: distributions, settings, mounts, usage, findings, the catalog
+  tools/                     Developer tools: the list, winget, and package managers in Linux
+  ssh/                       The SSH config and keys
+  remote/                    Remote access: the SSH server and Tailscale in Linux, the network of Windows
+  platform/                  Everything that calls Windows, with stand-ins for other systems
+  process.rs                 Runs programs
+  http.rs                    Downloads
+  updates.rs                 Finds, checks and starts new versions of DevPilot
+  preferences.rs             The settings file
+  ui/                        The interface: one file per page or dialog, plus actions, command palette, theme and widgets
+tests/                       Tests through the public interface; support/ has the stand-in for wsl.exe
 installer/                   Inno Setup script for the Windows installer
 RELEASING.md                 Release guide
 CLAUDE.md, docs/agents/      Instructions for coding agents
 .claude/skills/              Skills for Claude Code (listed in its README.md)
 .github/                     CI and release workflows, release-note categories, Dependabot
-DevPilot.csproj              The application (its folders are below)
-App.xaml(.cs)                Startup: single instance, theme, opens Views/MainWindow.xaml
-Assets/                      DevPilot.ico (app and window icon, 16–256 px) and DevPilot.png (512 px logo)
-Core/                        Small building blocks with no WSL knowledge (Format, FuzzyMatcher, IniDocument,
-                             ObservableObject, SemanticVersion)
-Models/                      Data shown in the UI: distributions, usage, mounts, tools, SSH hosts and keys, releases
-Services/
-  Wsl/                       Everything that talks to wsl.exe or reads WSL data
-  Tools/                     Dev tools: the catalog, winget on Windows, package managers in a distribution
-  Ssh/                       SSH config file, connecting and testing, SSH keys and ssh-agent
-  Remote/                    Remote access: SSH server and Tailscale in a distribution, Windows port forward and firewall
-  Updates/                   In-app updates from GitHub Releases
-  Platform/                  Windows-side helpers (running processes, system memory, startup, sleep, VS Code)
-  AppPreferences.cs          Preferences saved in %LocalAppData%\DevPilot
-Theming/                     Light/dark theme and the app's colour palette
-Navigation/                  Sidebar: PageInfo attached properties and NavItem
-Controls/                    Reusable controls (StatTile, HistoryChart, OutputLog)
-Views/
-  MainWindow.xaml            Shell (sidebar + page area) and the pages
-  MainWindow.*.cs            One partial file per area:
-                               pages: Catalog, DistroActions, Usage, Remote, Tools, Ssh, Keys, Settings
-                               window: Shell, Sidebar, Palette, Updates, WslLifecycle
-  TrayIcon.cs                Notification-area icon and its menu
-  WindowAttention.cs         Flashes the taskbar button
-  Dialogs/                   AddMount, CommandPalette, GenerateKey, Mounts, Settings (WSL and distribution), SshHost, Update
-tests/                       xUnit tests (DevPilot.Tests.csproj); folders mirror the app
 ```
+
+DevPilot 1 was a C# app. Its code is on the [`csharp`](https://github.com/ShanelkaPramuditha/DevPilot/tree/csharp) branch.
 
 ## Conventions
 
-- **Namespaces match folders** (`Services/Wsl` is `DevPilot.Services.Wsl`). This is enforced by `.editorconfig`.
-- **One top-level type per file**, named after the type.
-- **Dependencies point downwards:** Views → Controls/Navigation/Theming → Services → Models → Core.
-  Services and Models never reference WPF windows.
-- **Colours come from the theme:** use `{DynamicResource Brush.*}` (see `Theming/ThemeManager.cs`), never hard-coded colours, so light and dark mode both work.
-- **New logic gets tests** in `tests/`, in the folder matching the code under test.
-
-## Adding a page
-
-Pages are `TabItem`s inside `DistroTabs` in `Views/MainWindow.xaml`; the sidebar is built from them.
-
-```xml
-<TabItem x:Name="ToolsTab" Header="Dev Tools"
-         nav:PageInfo.Glyph="&#xE90F;"
-         nav:PageInfo.Group="Tools"
-         nav:PageInfo.Subtitle="Install, update and remove developer tools on Windows or inside a WSL distribution.">
-    <!-- page content -->
-</TabItem>
-```
-
-Put the page's code in a new partial file such as `Views/MainWindow.Tools.cs`, and add it to the
-`DependentUpon` list in `DevPilot.csproj` so it nests under `MainWindow.xaml`. Use
-`PageInfo.SetBadge(ToolsTab, "3")` to show a count in the sidebar. Glyphs are Segoe Fluent Icons code points.
+- **Only `src/platform/` calls Windows.** Everything else also builds and runs its tests on Linux.
+- **New logic gets tests** in `tests/`, in the file named after the part it belongs to.
+- Lists are made of `Item`s (`src/ui/widgets.rs`): a picture, a title with short labels, a line of details, and the
+  actions at the right. Colours are in `src/ui/theme.rs`.
+- Icons come from [Phosphor](https://phosphoricons.com) (MIT). `assets/icons.ttf` holds only the ones in use; to add one,
+  run `pyftsubset Phosphor.ttf --unicodes=<codes> --no-hinting` with every code of `src/ui/icons.rs` and the new one.
+- The interface uses [egui](https://github.com/emilk/egui), drawn with OpenGL. It needs no web view or runtime.
+- The interface never waits: slow work runs in `App::work` on its own thread and sends a `Message` back.
+- Work with output to follow, such as installing a tool, runs in `App::run_job` and shows a console.
+- What happens without a page (notification area, closing, hourly checks) is in `src/ui/background.rs`.
+- An action for a distribution is a variant of `Action` in `src/ui/actions.rs`. The buttons, the right-click menu and the
+  command palette all come from there.
 
 ## Adding a dev tool
 
-The **Dev Tools** page is driven by `Services/Tools/ToolCatalog.cs`. Add an entry with the tool's
-winget id (and a pattern for other editions it should recognise), and/or its package names for
-`apt-get`, `dnf`, `pacman` and `zypper`. Leave a package manager out when its distributions do not
-ship the tool; DevPilot then shows the tool as unavailable there. Optional packages and a
-post-install script (run as root, `$1` is the distribution's default user) are supported too.
+The **Dev Tools** page is driven by `src/tools/catalog.rs`. Add an entry with the tool's winget id (and a pattern for
+other editions it should recognise), and/or its package names for `apt-get`, `dnf`, `pacman` and `zypper`. Leave a
+package manager out when its distributions do not ship the tool; DevPilot then shows the tool as unavailable there.
+Optional packages and a post-install script (run as root, `$1` is the distribution's default user) are supported too.
 
 On Arch Linux, installing or updating a tool also updates the distribution's other packages
 (`pacman -Syu`), because Arch does not support partial upgrades.
@@ -209,13 +178,13 @@ On Arch Linux, installing or updating a tool also updates the distribution's oth
 **To release a version** (full guide, version rules and checklists: [RELEASING.md](RELEASING.md)):
 
 ```powershell
-git tag -a v1.2.0 -m "DevPilot 1.2.0"
-git push origin v1.2.0
+git tag -a v2.1.0 -m "DevPilot 2.1.0"
+git push origin v2.1.0
 ```
 
 - The version comes from the tag; there is nothing to edit in the code. `v1.3.0-beta.1` publishes a **pre-release**.
 - Each release contains, for x64 and ARM64: `DevPilot-<version>-win-<arch>-setup.exe` (installer) and
-  `DevPilot-<version>-win-<arch>-portable.zip`, plus `SHA256SUMS.txt`. Both are self-contained (no .NET install needed).
+  `DevPilot-<version>-win-<arch>-portable.zip`, plus `SHA256SUMS.txt`. Neither needs anything else installed.
 - The release notes start with a "which file do I need" table, followed by the merged pull requests grouped by
   label (`feature`, `bug`, `ui`, `dependencies`, `maintenance`...; see `.github/release.yml`). Label pull requests
   before merging; `skip-changelog` leaves one out.
@@ -223,4 +192,4 @@ git push origin v1.2.0
 
 The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/DevPilot.iss`. It installs
 per user without admin rights (all users is optional), adds a Start menu entry and an uninstaller, and upgrades in place.
-Dependabot (`.github/dependabot.yml`) opens weekly pull requests for NuGet packages and GitHub Actions.
+Dependabot (`.github/dependabot.yml`) opens weekly pull requests for Rust packages and GitHub Actions.

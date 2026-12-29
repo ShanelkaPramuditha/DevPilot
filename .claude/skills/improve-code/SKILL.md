@@ -22,13 +22,13 @@ Done when the user agrees.
 
 ## 3. Protect the behaviour
 
-Find the tests that cover the code being moved. Where there are none and `tests/` can reach it, add tests for the current behaviour and commit them before refactoring. Run `dotnet-testability` when a process, file or clock call is in the way.
+Find the tests that cover the code being moved. Where there are none and `tests/` can reach it, add tests for the current behaviour and commit them before refactoring. Put a process, file or clock call that is in the way behind a parameter or a trait, like `Runner` in `src/wsl/mod.rs`.
 
 Done when each behaviour at risk has a test or is on the list to try by hand.
 
 ## 4. Refactor
 
-Run `csharp-refactoring`, one operation at a time, with a commit after each. Bugs you notice go on a list for `/fix-bug`, so these commits stay behaviour-preserving.
+Do one refactoring at a time, with a commit after each. Bugs you notice go on a list for `/fix-bug`, so these commits stay behaviour-preserving.
 
 If the work will not fit in one session, follow `to-tickets` for the rest.
 

@@ -1,14 +1,14 @@
-# Keeps NuGet packages and GitHub Actions up to date with weekly pull requests.
+# Keeps Rust packages and GitHub Actions up to date with weekly pull requests.
 version: 2
 updates:
-  - package-ecosystem: nuget
+  - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
     labels: [dependencies]
     groups:
-      test-packages:
-        patterns: ["xunit*", "Microsoft.NET.Test.Sdk", "coverlet*"]
+      rust-packages:
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /
