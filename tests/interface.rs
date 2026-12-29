@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use devpilot::platform::Storage;
 use devpilot::preferences::{Preferences, StartupWindow};
 use devpilot::ui::App;
-use eframe::egui::accesskit::Role::{CheckBox, MultilineTextInput, TextInput};
+use eframe::egui::accesskit::Role::{Button, CheckBox, MultilineTextInput, TextInput};
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Key, Modifiers, Vec2, ViewportEvent, ViewportId, vec2};
 use egui_kittest::Harness;
@@ -1045,4 +1045,14 @@ fn each_distribution_can_be_on_or_off_after_signing_in() {
     harness.get_by_role_and_label(CheckBox, choose).click();
     harness.run_steps(5);
     assert!(harness.query_by_label(debian).is_none());
+}
+
+#[test]
+fn the_buttons_of_a_distribution_say_what_they_do_when_the_mouse_is_over_them() {
+    let (mut harness, _) = app(|args, _| if args[0] == "--list" { ok(LIST) } else { ok("") });
+    wait_for(&mut harness, "Ubuntu, running");
+    for name in ["Open Terminal in Ubuntu", "Stop Ubuntu"] {
+        harness.get_by_role_and_label(Button, name).hover();
+        wait(&mut harness, name, |harness| harness.query_all_by_label(name).count() == 2);
+    }
 }
