@@ -19,21 +19,25 @@ pub(super) struct TurnOff {
     at: Instant,
 }
 
+/// Docker Desktop turns its own off by itself, and does not expect others to do it.
+pub(super) fn is_managed(name: &str) -> bool {
+    !name.starts_with("docker-desktop")
+}
+
 impl App {
     /// Waits, and then warns when a distribution runs that the user does not keep running.
     pub fn turn_wsl_off_after(&self, ctx: &egui::Context, wait: Duration, countdown: Duration) {
-        let keep = self.settings.keep_running.clone();
         self.work(ctx, move |wsl| {
             thread::sleep(wait);
-            // Docker Desktop turns its own off by itself, and does not expect others to do it.
-            let ours = |name: &str| !name.starts_with("docker-desktop") && !keep.iter().any(|kept| kept == name);
-            let running = wsl.list().unwrap_or_default().into_iter().filter(|d| d.running && ours(&d.name));
+            let running = wsl.list().unwrap_or_default().into_iter().filter(|d| d.running && is_managed(&d.name));
             let distros: Vec<String> = running.map(|d| d.name).collect();
             Message::Then(Box::new(move |app, ctx| app.warn_before_turning_off(ctx, distros, countdown)))
         });
     }
 
-    fn warn_before_turning_off(&mut self, ctx: &egui::Context, distros: Vec<String>, countdown: Duration) {
+    fn warn_before_turning_off(&mut self, ctx: &egui::Context, mut distros: Vec<String>, countdown: Duration) {
+        // As the settings are now: the user may have changed them while this waited.
+        distros.retain(|name| self.settings.turn_wsl_off && !self.settings.keep_running.contains(name));
         // Whoever used DevPilot for a distribution meanwhile wants WSL on.
         if distros.is_empty() || self.wsl_used || self.is_working() {
             return;

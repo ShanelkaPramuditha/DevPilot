@@ -961,7 +961,7 @@ fn a_running_task_shows_how_far_it_is() {
 fn after_signing_in(name: &str, keep: bool, countdown: Duration) -> (Harness<'static>, Calls) {
     let settings = std::env::temp_dir().join(format!("devpilot-off-{name}-{}.json", std::process::id()));
     let keep_running = if keep { vec!["Debian".into()] } else { Vec::new() };
-    Preferences { keep_running, ..Default::default() }.save(Some(&settings)).unwrap();
+    Preferences { keep_running, turn_wsl_off: true, ..Default::default() }.save(Some(&settings)).unwrap();
     let stopped = Mutex::new(Vec::new());
     let (wsl, calls) = wsl(move |args, _| {
         let mut stopped = stopped.lock().unwrap();
@@ -1021,4 +1021,25 @@ fn wsl_stays_on_when_the_user_wants_it() {
     }
     assert!(harness.query_by_label("Keep WSL On").is_none());
     assert!(!called(&calls, "--terminate Ubuntu") && !called(&calls, "--shutdown"));
+}
+
+#[test]
+fn each_distribution_can_be_on_or_off_after_signing_in() {
+    let (mut harness, calls) = after_signing_in("each", false, Duration::from_secs(60));
+    wait_for(&mut harness, "Keep WSL On");
+    harness.run_steps(5);
+    harness.get_by_label("Keep WSL On").click();
+    harness.run_steps(3);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    harness.run_steps(5);
+    // Without DevPilot nothing is started or turned off, so the choices need it to start too.
+    harness.get_by_role_and_label(CheckBox, "Start DevPilot when I sign in to Windows").click();
+    harness.run_steps(5);
+    assert!(!called(&calls, "--distribution Debian --exec sleep infinity"));
+    harness.get_by_role_and_label(CheckBox, "Debian").click();
+    wait(&mut harness, "the start", |_| called(&calls, "--distribution Debian --exec sleep infinity"));
+    wait_for(&mut harness, "On: started when you sign in, and kept running");
+    harness.get_by_role_and_label(CheckBox, "Choose which distributions run after I sign in").click();
+    harness.run_steps(5);
+    assert!(harness.query_by_role_and_label(CheckBox, "Debian").is_none());
 }

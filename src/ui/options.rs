@@ -3,7 +3,7 @@
 use eframe::egui::{self, RichText, ScrollArea, ThemePreference, Ui};
 
 use super::widgets::{choose, switch};
-use super::{App, Page, icons, theme, widgets};
+use super::{App, Page, icons, theme, turn_off, widgets};
 use crate::platform::{self, InstallKind};
 use crate::preferences::StartupWindow;
 use crate::updates;
@@ -73,16 +73,34 @@ impl App {
         let mut changed = false;
         ui.add_enabled_ui(with_windows, |ui| {
             changed = choose(ui, "When it starts with Windows", &mut self.settings.startup_window, &windows);
-            let text = "Turn WSL off if it is running after I sign in";
-            let hint = "Two minutes after you sign in. You get a minute to keep it on. Distributions you keep running \
-                        for remote access stay on.";
+            let text = "Choose which distributions run after I sign in";
+            let hint = "The others are turned off when another program started them, two minutes after you sign in. \
+                        You get a minute to keep them on.";
             changed |= switch(ui, &mut self.settings.turn_wsl_off, text, hint);
+            if self.settings.turn_wsl_off {
+                self.startup_distros(ui);
+            }
         });
 
         let mut pages = vec![(None, "The page I used last")];
         let start_pages = Page::ALL.into_iter().filter(|page| *page != Page::Settings);
         pages.extend(start_pages.map(|page| (Some(page.title().to_string()), page.title())));
         changed | choose(ui, "Open on page", &mut self.settings.start_page, &pages)
+    }
+
+    /// Remote Access has the same option for one distribution.
+    fn startup_distros(&mut self, ui: &mut Ui) {
+        let names: Vec<String> =
+            self.distros().iter().filter(|d| turn_off::is_managed(&d.name)).map(|d| d.name.clone()).collect();
+        ui.indent("startup distributions", |ui| {
+            for name in names {
+                let mut on = self.settings.keep_running.contains(&name);
+                let hint = if on { "On: started when you sign in, and kept running" } else { "Off after you sign in" };
+                if switch(ui, &mut on, &name, hint) {
+                    self.keep_running(ui.ctx(), name, on);
+                }
+            }
+        });
     }
 
     fn set_starts_with_windows(&mut self, on: bool) {
