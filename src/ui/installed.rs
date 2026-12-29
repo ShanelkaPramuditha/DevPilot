@@ -1,6 +1,6 @@
 //! The Installed page: the distributions and what can be done with them.
 
-use eframe::egui::{Key, Modifiers, ScrollArea, Ui};
+use eframe::egui::{Key, Modifiers, Popup, ScrollArea, Ui};
 
 use super::actions::Action;
 use super::widgets::{Badge, Item};
@@ -193,16 +193,17 @@ impl App {
         self.busy.is_none() || matches!(action, Action::Terminal(_) | Action::Files(_))
     }
 
-    /// Enter opens a terminal, unless it belongs to a focused button or a dialog.
+    /// Enter opens a terminal, unless it belongs to a focused button, a menu or a dialog.
     fn enter_key(&self, ui: &Ui) -> Option<Action> {
-        let free = !self.dialog_open() && ui.memory(|memory| memory.focused().is_none());
+        let free =
+            !self.dialog_open() && !Popup::is_any_open(ui.ctx()) && ui.memory(|memory| memory.focused().is_none());
         let pressed = free && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
         self.selected.clone().filter(|_| pressed).map(Action::Terminal)
     }
 
     /// Up and Down move the selection.
     fn arrow_keys(&mut self, ui: &Ui) {
-        if self.dialog_open() || ui.memory(|memory| memory.focused().is_some()) {
+        if self.dialog_open() || Popup::is_any_open(ui.ctx()) || ui.memory(|memory| memory.focused().is_some()) {
             return;
         }
 

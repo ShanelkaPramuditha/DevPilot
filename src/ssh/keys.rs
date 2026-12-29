@@ -195,6 +195,17 @@ impl NewKey {
     }
 }
 
+/// id_ed25519, or id_ed25519_2 when that exists already.
+pub fn free_name(folder: &Path, rsa: bool) -> String {
+    let name = if rsa { "id_rsa" } else { "id_ed25519" };
+    let mut names = std::iter::once(name.to_string()).chain((2..).map(|number| format!("{name}_{number}")));
+    let is_free = |name: &String| {
+        let private = folder.join(name);
+        !private.exists() && !public_of(&private).exists()
+    };
+    names.find(is_free).unwrap_or_default()
+}
+
 /// The .pub file of a private key.
 fn public_of(private: &Path) -> PathBuf {
     let mut name = private.as_os_str().to_os_string();

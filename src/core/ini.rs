@@ -137,7 +137,14 @@ fn split_comment(value: &str) -> (&str, &str) {
     let mut from = 0;
     if let Some(rest) = value.strip_prefix('"') {
         // Only what follows the closing quote can be a comment.
-        let Some(close) = rest.find('"') else {
+        let mut escaped = false;
+        let closes = |c: char| {
+            c == '"' && !std::mem::take(&mut escaped) || {
+                escaped = c == '\\' && !escaped;
+                false
+            }
+        };
+        let Some(close) = rest.find(closes) else {
             return (value, "");
         };
         from = close + 2;

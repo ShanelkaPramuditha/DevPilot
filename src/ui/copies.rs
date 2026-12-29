@@ -76,7 +76,7 @@ impl ImportForm {
                 app.pick(ctx, Pick::Open(ANY_BACKUP), "Choose a distribution to import", |app, file| {
                     if let Some(Dialog::Import(form)) = &mut app.dialog {
                         let name = file.file_name().unwrap_or_default().to_string_lossy();
-                        form.name = name.split('.').next().unwrap_or_default().into();
+                        form.name = names::of_backup(&name).into();
                         form.file = file.to_string_lossy().into_owned();
                     }
                 });

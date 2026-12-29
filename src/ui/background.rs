@@ -39,8 +39,9 @@ impl App {
         let kept = self.settings.keep_running.clone();
         self.work(ctx, move |wsl| {
             let installed = wsl.list().unwrap_or_default();
-            for distro in installed.iter().filter(|d| !d.running && kept.contains(&d.name)) {
-                // Not fatal: it can still be started from the Installed page.
+            for distro in installed.iter().filter(|d| kept.contains(&d.name)) {
+                // Also those that run now, which WSL stops once they are idle. An error is not fatal:
+                // it can still be started from the Installed page.
                 let _ = wsl.start(&distro.name);
             }
             Message::Changed

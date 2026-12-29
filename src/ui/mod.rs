@@ -489,6 +489,14 @@ impl App {
         self.distros().iter().filter(|d| !d.name.starts_with("docker-desktop"))
     }
 
+    /// Reads everything again because the user asked, also what rarely changes.
+    fn refresh_all(&mut self, ctx: &egui::Context) {
+        if self.page == Page::Available {
+            self.load_catalog(ctx);
+        }
+        self.refresh(ctx);
+    }
+
     /// Reads everything the current page shows.
     fn refresh(&mut self, ctx: &egui::Context) {
         self.list(ctx);
@@ -565,7 +573,7 @@ impl App {
         }
 
         if pressed(Modifiers::NONE, Key::F5) {
-            self.refresh(ctx);
+            self.refresh_all(ctx);
         }
         for page in Page::ALL {
             if pressed(Modifiers::COMMAND, page.key()) {
@@ -722,7 +730,7 @@ impl App {
             ui.heading(self.page.title());
             widgets::right_aligned(ui, |ui| {
                 if widgets::icon_button(ui, icons::REFRESH, "", "Refresh", true).clicked() {
-                    self.refresh(&ui.ctx().clone());
+                    self.refresh_all(&ui.ctx().clone());
                 }
                 let search = widgets::icon_button(ui, icons::SEARCH, "Find anything", "", true);
                 if search.on_hover_text("Ctrl+K").clicked() {

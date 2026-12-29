@@ -136,7 +136,8 @@ pub fn split_lines(mut from: impl Read, on_line: &(dyn Fn(String) + Sync)) {
     while let Ok(count @ 1..) = from.read(&mut buffer) {
         // Some programs write UTF-16, which is ASCII with zeros in between.
         for &byte in buffer[..count].iter().filter(|&&byte| byte != 0) {
-            if std::mem::take(&mut returned) && byte != b'\n' {
+            // Some programs end their lines with two of them.
+            if byte != b'\r' && std::mem::take(&mut returned) && byte != b'\n' {
                 line.clear();
             }
             match byte {

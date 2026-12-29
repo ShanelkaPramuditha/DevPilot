@@ -261,18 +261,11 @@ pub struct KeyForm {
     error: String,
 }
 
-/// id_ed25519, or id_ed25519_2 when that exists already.
-fn free_name(rsa: bool) -> String {
-    let name = if rsa { "id_rsa" } else { "id_ed25519" };
-    let mut names = std::iter::once(name.to_string()).chain((2..).map(|number| format!("{name}_{number}")));
-    names.find(|name| !folder().join(name).exists()).unwrap_or_default()
-}
-
 impl KeyForm {
     fn new() -> Self {
         Self {
             rsa: false,
-            name: free_name(false),
+            name: keys::free_name(&folder(), false),
             comment: format!("{}@{}", platform::user_name(), platform::computer_name()).to_lowercase(),
             passphrase: String::new(),
             repeated: String::new(),
@@ -335,7 +328,7 @@ impl KeyForm {
             ui.radio_value(&mut self.rsa, true, "RSA 4096 (for old servers)");
         });
         if self.rsa != before {
-            self.name = free_name(self.rsa);
+            self.name = keys::free_name(&folder(), self.rsa);
         }
         field(ui, "File name", &mut self.name);
         ui.weak(format!("Saved in {}. ssh uses id_ed25519 and id_rsa automatically.", folder().display()));

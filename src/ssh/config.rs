@@ -76,8 +76,11 @@ impl Edit {
         if names.is_empty() {
             return Err("Enter a host name to connect with.".into());
         }
-        if self.values.iter().chain([&self.patterns]).any(|text| text.contains(['\r', '\n', '"', '#'])) {
-            return Err("Values cannot contain line breaks, quotes (\") or #.".into());
+        if self.values.iter().chain([&self.patterns]).any(|text| text.contains(['\r', '\n', '"'])) {
+            return Err("Values cannot contain line breaks or quotes (\").".into());
+        }
+        if names.iter().any(|name| name.starts_with('#')) {
+            return Err("A host name cannot start with #, which begins a comment.".into());
         }
         if [HOST_NAME, USER].iter().any(|&keyword| self.values[keyword].trim().contains(' ')) {
             return Err("Address and user cannot contain spaces.".into());
@@ -142,6 +145,27 @@ impl Document {
     /// Adds a host before the first "Host *" or Match block: SSH uses the first value it finds, so
     /// after those a host would get their values instead of its own.
     pub fn add(&mut self, edit: &Edit) {
+        let mut block = vec![format!("Host {}", edit.patterns())];
+        for (keyword, value) in KEYWORDS.iter().zip(&edit.values).filter(|(_, value)| !value.trim().is_empty()) {
+            block.push(format!("    {keyword} {}", quote(value)));
+        }
+        self.insert(block);
+    }
+
+    /// Adds a host with everything that is in another one, except for what was edited.
+    pub fn duplicate(&mut self, block: usize, edit: &Edit) {
+        let (start, end) = self.blocks()[block];
+        let mut copy = self.lines[start..end].to_vec();
+        while copy.last().is_some_and(|line| line.trim().is_empty()) {
+            copy.pop();
+        }
+        let start = self.insert(copy);
+        let block = self.blocks().iter().position(|(header, _)| *header == start);
+        self.update(block.expect("the copy starts with Host"), edit);
+    }
+
+    /// Puts a block where new hosts go, and returns its first line.
+    fn insert(&mut self, mut block: Vec<String>) -> usize {
         let catches_all = |&start: &usize| {
             let header = Line::parse(&self.lines[start]).expect("a block starts with Host or Match");
             header.is("Match") || header.value.split_whitespace().any(|name| name == "*")
@@ -149,25 +173,23 @@ impl Document {
         let first = self.blocks().into_iter().map(|(start, _)| start).find(catches_all);
         let at = first.map_or(self.lines.len(), |start| self.comment_start(start));
 
-        let mut block = vec![format!("Host {}", edit.patterns())];
-        for (keyword, value) in KEYWORDS.iter().zip(&edit.values).filter(|(_, value)| !value.trim().is_empty()) {
-            block.push(format!("    {keyword} {}", quote(value)));
-        }
         // One blank line between blocks.
-        if at > 0 && !self.is_blank(at - 1) {
+        let gap = at > 0 && !self.is_blank(at - 1);
+        if gap {
             block.insert(0, String::new());
         }
         if at < self.lines.len() && !self.is_blank(at) {
             block.push(String::new());
         }
         self.lines.splice(at..at, block);
+        at + usize::from(gap)
     }
 
     /// Changes the names and edited options of a block. Its other lines stay.
     pub fn update(&mut self, block: usize, edit: &Edit) {
         let start = self.blocks()[block].0;
         let header = Line::parse(&self.lines[start]).expect("a block starts with Host or Match");
-        self.lines[start] = format!("{}{} {}", header.indent, header.keyword, edit.patterns());
+        self.lines[start] = header.with(&edit.patterns());
 
         for (keyword, value) in KEYWORDS.iter().zip(&edit.values) {
             let (start, end) = self.blocks()[block];
@@ -177,9 +199,7 @@ impl Document {
             match (existing, value.trim().is_empty()) {
                 (Some(&(index, _)), true) => drop(self.lines.remove(index)),
                 (None, true) => {}
-                (Some((index, line)), false) => {
-                    self.lines[*index] = format!("{}{} {}", line.indent, line.keyword, quote(value));
-                }
+                (Some((index, line)), false) => self.lines[*index] = line.with(&quote(value)),
                 (None, false) => {
                     // After the last option, indented like it.
                     let last = options.last().map(|(index, line)| (*index, line.indent.as_str()));
@@ -249,11 +269,12 @@ impl fmt::Display for Document {
     }
 }
 
-/// An option: its indentation, keyword as written, and value without quotes.
+/// An option: its indentation, keyword as written, value without quotes, and the comment after it.
 struct Line {
     indent: String,
     keyword: String,
     value: String,
+    comment: String,
 }
 
 impl Line {
@@ -263,9 +284,25 @@ impl Line {
         let pattern = PATTERN
             .get_or_init(|| Regex::new(r"^(\s*)([A-Za-z][A-Za-z0-9]*)(?:\s*=\s*|\s+)(.*)$").expect("a valid pattern"));
         let found = pattern.captures(text)?;
-        let value = found[3].trim();
+        // These are commands, and everything after them belongs to the command.
+        let is_command =
+            ["ProxyCommand", "LocalCommand", "RemoteCommand"].iter().any(|k| k.eq_ignore_ascii_case(&found[2]));
+        let (value, comment) = if is_command { (&found[3], "") } else { split_comment(&found[3]) };
+        let value = value.trim();
         let unquoted = value.strip_prefix('"').and_then(|value| value.strip_suffix('"'));
-        Some(Self { indent: found[1].into(), keyword: found[2].into(), value: unquoted.unwrap_or(value).into() })
+        let value = unquoted.filter(|value| !value.contains('"')).unwrap_or(value);
+        Some(Self {
+            indent: found[1].into(),
+            keyword: found[2].into(),
+            value: value.into(),
+            comment: comment.trim_end().into(),
+        })
+    }
+
+    /// The line with another value.
+    fn with(&self, value: &str) -> String {
+        let space = if self.comment.is_empty() { "" } else { " " };
+        format!("{}{} {value}{space}{}", self.indent, self.keyword, self.comment)
     }
 
     fn is(&self, keyword: &str) -> bool {
@@ -273,8 +310,21 @@ impl Line {
     }
 }
 
-/// Values with spaces, such as Windows paths, need quotes.
+/// A comment starts at a word that begins with "#", outside quotes.
+fn split_comment(text: &str) -> (&str, &str) {
+    let (mut quoted, mut word_start) = (false, true);
+    for (index, c) in text.char_indices() {
+        if c == '#' && word_start && !quoted {
+            return text.split_at(index);
+        }
+        quoted ^= c == '"';
+        word_start = c.is_whitespace();
+    }
+    (text, "")
+}
+
+/// Values with spaces, such as Windows paths, need quotes, and so does a "#".
 fn quote(value: &str) -> String {
     let value = value.trim();
-    if value.contains(char::is_whitespace) { format!("\"{value}\"") } else { value.into() }
+    if value.contains(|c: char| c.is_whitespace() || c == '#') { format!("\"{value}\"") } else { value.into() }
 }

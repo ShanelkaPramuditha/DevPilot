@@ -178,7 +178,9 @@ impl App {
         let place = target.as_deref().unwrap_or("Windows");
         let (title, text, button) = match change {
             Change::Uninstall => {
-                (format!("Uninstall {} from {place}?", row.tool.name), "", format!("Uninstall {}", row.tool.name))
+                let text = "This can also remove packages of the distribution that need it.";
+                let text = if target.is_some() { text } else { "" };
+                (format!("Uninstall {} from {place}?", row.tool.name), text, format!("Uninstall {}", row.tool.name))
             }
             Change::Install if row.tool.id == "docker" && target.is_some() => (
                 format!("Install Docker Engine in {place}?"),

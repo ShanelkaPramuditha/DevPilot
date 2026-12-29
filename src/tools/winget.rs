@@ -71,8 +71,13 @@ pub fn arguments(status: &Status, change: Change) -> Result<Vec<String>, String>
 /// Package id → version.
 type Versions = BTreeMap<String, String>;
 
+/// "Python.Python.3.12" → 3, 12
+fn numbers(id: &str) -> Vec<u32> {
+    id.split(|c: char| !c.is_ascii_digit()).filter_map(|number| number.parse().ok()).collect()
+}
+
 /// The state of one tool. When several packages match, the one DevPilot installs comes first, then
-/// the last by name.
+/// the one with the highest number in its name.
 pub fn status_of(tool: &'static Tool, installed: &Versions, upgrades: &Versions) -> Status {
     let Some((default, pattern)) = tool.windows else {
         let note = "Not offered for Windows; install it inside a WSL distribution.";
@@ -83,7 +88,7 @@ pub fn status_of(tool: &'static Tool, installed: &Versions, upgrades: &Versions)
     let found = installed
         .iter()
         .filter(|(id, _)| pattern.is_match(id))
-        .max_by_key(|(id, _)| (id.eq_ignore_ascii_case(default), id.to_lowercase()));
+        .max_by_key(|(id, _)| (id.eq_ignore_ascii_case(default), numbers(id), id.to_lowercase()));
     let Some((id, version)) = found else {
         return Status::new(tool);
     };
@@ -116,6 +121,16 @@ pub fn parse_export(json: &str) -> Versions {
         .collect()
 }
 
+/// The characters of a line by their place on the screen. winget aligns its columns that way, and
+/// Chinese, Japanese and Korean characters and emoji take two places: the second one is `None`.
+fn cells(line: &str) -> Vec<Option<char>> {
+    let is_wide = |c: char| {
+        matches!(u32::from(c), 0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE6F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFD)
+    };
+    line.chars().flat_map(|c| [Some(Some(c)), is_wide(c).then_some(None)]).flatten().collect()
+}
+
 /// Reads the table of "winget upgrade". Columns are found from the English header; when winget
 /// translated it, rows are recognised by their shape.
 pub fn parse_upgrades(output: &str) -> Versions {
@@ -128,7 +143,7 @@ pub fn parse_upgrades(output: &str) -> Versions {
             break;
         }
         if let Some(header) = english.captures(line) {
-            let start = |group| header.get(group).map(|found| line[..found.start()].chars().count());
+            let start = |group| header.get(group).map(|found| cells(&line[..found.start()]).len());
             columns = Some((start(1), start(2), start(3), start(4)));
         }
     }
@@ -136,12 +151,15 @@ pub fn parse_upgrades(output: &str) -> Versions {
     let mut upgrades = Versions::new();
     if let Some((Some(id), Some(version), Some(available), source)) = columns {
         for line in lines {
-            let line: Vec<char> = line.chars().collect();
+            let line = cells(line);
             // The table ends at the first line that is too short, such as "9 upgrades available."
             if line.len() <= available {
                 break;
             }
-            let column = |from: usize, to: usize| line[from..to].iter().collect::<String>().trim().to_string();
+            let column = |from: usize, to: usize| {
+                let text: String = line[from..to].iter().flatten().collect();
+                text.trim().to_string()
+            };
             let end = source.unwrap_or(line.len()).min(line.len());
             let (id, available) = (column(id, version), column(available, end));
             if !id.is_empty() && !available.is_empty() {

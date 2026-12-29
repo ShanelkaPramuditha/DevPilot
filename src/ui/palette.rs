@@ -104,7 +104,7 @@ impl App {
         match chosen.filter(|&index| index < matches.len()) {
             Some(index) => match matches.swap_remove(index).2 {
                 Command::Open(page) => self.open_page(ctx, page),
-                Command::Refresh => self.refresh(ctx),
+                Command::Refresh => self.refresh_all(ctx),
                 Command::Run(action) => self.request(ctx, action),
                 Command::Connect(alias) => self.connect_ssh(ctx, &alias),
                 Command::AddHost => {

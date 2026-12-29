@@ -147,3 +147,20 @@ fn only_an_ssh_server_answers_the_probe() {
     assert_eq!(probe(b"SSH-2.0-OpenSSH_10.2\r\n").as_deref(), Some("SSH-2.0-OpenSSH_10.2"));
     assert_eq!(probe(b"HTTP/1.1 400 Bad Request\r\n"), None);
 }
+
+/// openSUSE has its main file in /usr/etc, which reads the folder in /etc too.
+#[cfg(unix)]
+#[test]
+fn the_ssh_setup_works_without_a_config_file_in_etc() {
+    let root = std::env::temp_dir().join(format!("devpilot-sshd-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("etc/ssh")).unwrap();
+    let script = remote::ssh_setup_script("zypper").unwrap();
+    // Only the part that writes the configuration.
+    let start = script.find("mkdir -p /etc/ssh").unwrap();
+    let end = script.find("ssh-keygen -A").unwrap();
+    let script = script[start..end].replace("/etc/ssh", &format!("{}/etc/ssh", root.display()));
+    let output = devpilot::process::run("sh".as_ref(), &["-s"], Some(&format!("set -e\n{script}")), None).unwrap();
+    let written = std::fs::read_to_string(root.join("etc/ssh/sshd_config.d/10-devpilot.conf")).unwrap_or_default();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(output.succeeded() && written.contains("Port 2022"), "{}", output.stderr);
+}
