@@ -2,12 +2,7 @@
 
 mod support;
 
-use std::io::Write;
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
-
 use devpilot::wsl::mounts::{self, Mount, User, check_linux_path, suggest_linux_path};
-use support::{ok, wsl};
 
 fn user() -> User {
     User { uid: "1000".into(), gid: "1000".into(), home: "/home/dev".into() }
@@ -88,6 +83,11 @@ fn drives_mounted_by_wsl_are_left_out() {
 #[cfg(unix)]
 #[test]
 fn paths_reach_the_script_unchanged() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::sync::{Arc, Mutex};
+    use support::{ok, wsl};
+
     let sent = Arc::new(Mutex::new(String::new()));
     let copy = sent.clone();
     let (wsl, _) = wsl(move |_, script| {

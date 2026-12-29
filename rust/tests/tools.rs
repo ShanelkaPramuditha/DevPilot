@@ -4,7 +4,6 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
 
 use devpilot::process;
 use devpilot::tools::catalog::{TOOLS, Tool};
@@ -38,7 +37,7 @@ fn a_progress_line_is_reported_once() {
 #[cfg(unix)]
 #[test]
 fn a_running_program_can_be_cancelled() {
-    let cancel = AtomicBool::new(false);
+    let cancel = std::sync::atomic::AtomicBool::new(false);
     let start = std::time::Instant::now();
     let result = process::stream(
         "sh".as_ref(),
