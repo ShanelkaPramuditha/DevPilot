@@ -30,7 +30,7 @@ Done when the size is stated and, for a large feature, the user has approved the
 
 Follow `implement` for the plan, or for each ticket in turn, taking only tickets whose blockers are done. Commit each ticket separately.
 
-While building, run `codebase-design` when a new module's interface is in question, `dotnet-testability` when a process, file or clock call blocks a test, and `dotnet-pinvoke` for a Windows API call.
+While building, run `codebase-design` when a new module's interface is in question. A process, file or clock call that blocks a test goes behind a parameter or a trait, like `Runner` in `src/wsl/mod.rs`. Windows API calls belong in `src/platform/`.
 
 If a ticket turns out to contradict the plan, stop and settle it with the user before continuing.
 

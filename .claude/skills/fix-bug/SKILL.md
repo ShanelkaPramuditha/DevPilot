@@ -21,7 +21,7 @@ Run `diagnosing-bugs` through all its phases. In DevPilot:
 
 - Many bugs come from the output of `wsl.exe`, `winget` or `ssh`. Capture the real output and replay it through the parser in a test.
 - When the bug only shows on Windows and you are not on it, ask the user to run one command or script and paste the output.
-- Run `dotnet-testability` when a process, file or clock call blocks the regression test, and `dotnet-pinvoke` when the cause is in a Windows API call.
+- When a process, file or clock call blocks the regression test, put it behind a parameter or a trait, like `Runner` in `src/wsl/mod.rs`.
 
 Keep the diff to the fix and its test.
 

@@ -8,7 +8,8 @@
 # plus SHA256SUMS.txt and release notes generated from the merged pull requests
 # (grouped by label, see .github/release.yml).
 #
-# To rebuild an existing release, run this workflow manually with the tag.
+# To rebuild an existing release, run this workflow manually with the tag. For versions
+# up to 1.2.2, which were a C# app, run it from the csharp branch.
 name: Release
 
 on:
@@ -26,12 +27,6 @@ permissions:
 concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
-
-env:
-  DOTNET_NOLOGO: true
-  DOTNET_CLI_TELEMETRY_OPTOUT: true
-  # The git hooks are for developer machines only.
-  HUSKY: 0
 
 jobs:
   version:
@@ -73,16 +68,8 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.tag }}
 
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-
       - name: Test
-        run: >
-          dotnet test DevPilot.sln --configuration Release
-          -p:TreatWarningsAsErrors=true
-          -p:VersionPrefix=${{ needs.version.outputs.prefix }}
-          -p:VersionSuffix=${{ needs.version.outputs.suffix }}
+        run: cargo test --locked --no-fail-fast
 
   build:
     name: Package (${{ matrix.arch }})
@@ -91,7 +78,9 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        arch: [x64, arm64]
+        include:
+          - { arch: x64, target: x86_64-pc-windows-msvc }
+          - { arch: arm64, target: aarch64-pc-windows-msvc }
     env:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
@@ -100,20 +89,19 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.tag }}
 
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-
-      # Self-contained: users do not need to install .NET.
-      - name: Publish
-        run: >
-          dotnet publish DevPilot.csproj --configuration Release
-          --runtime win-${{ matrix.arch }} --self-contained true
-          -p:PublishReadyToRun=true
-          -p:VersionPrefix=${{ needs.version.outputs.prefix }}
-          -p:VersionSuffix=${{ needs.version.outputs.suffix }}
-          -p:RepositoryUrl=${{ github.server_url }}/${{ github.repository }}
-          --output artifacts/publish/${{ matrix.arch }}
+      # The app reads its version, and where to look for updates, from these variables.
+      - name: Build
+        shell: pwsh
+        env:
+          DEVPILOT_VERSION: ${{ env.VERSION }}
+          DEVPILOT_REPOSITORY: ${{ github.repository }}
+        run: |
+          rustup target add ${{ matrix.target }}
+          cargo build --locked --release --target ${{ matrix.target }}
+          if ($LASTEXITCODE -ne 0) { throw "The build failed" }
+          $folder = New-Item -ItemType Directory "artifacts/publish/$env:ARCH"
+          Copy-Item "target/${{ matrix.target }}/release/devpilot.exe" "$folder/DevPilot.exe"
+          Copy-Item assets/icons-license.txt $folder
 
       - name: Create portable zip
         shell: pwsh

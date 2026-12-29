@@ -1,4 +1,4 @@
-# Checks formatting, builds with warnings as errors, and tests every push to main
+# Checks formatting, lints with warnings as errors, and tests every push to main
 # and every pull request, then builds the installers for each architecture the
 # release workflow ships.
 name: CI
@@ -16,54 +16,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  DOTNET_NOLOGO: true
-  DOTNET_CLI_TELEMETRY_OPTOUT: true
-  # The git hooks are for developer machines only.
-  HUSKY: 0
-
 jobs:
   build-and-test:
     name: Build and test
     runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-
-      - name: Restore
-        run: dotnet restore DevPilot.sln
-
-      # The same checks as the pre-commit hook, for commits made without it.
-      - name: Check formatting
-        run: dotnet format DevPilot.sln --verify-no-changes --no-restore
-
-      - name: Build (analyzers and code style, warnings as errors)
-        run: dotnet build DevPilot.sln --configuration Release --no-restore -p:TreatWarningsAsErrors=true
-
-      - name: Test
-        run: >
-          dotnet test DevPilot.sln --configuration Release --no-build
-          --logger "trx;LogFileName=test-results.trx" --results-directory TestResults
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-results
-          path: TestResults
-          if-no-files-found: ignore
-
-  # The Rust version in development (rust/). It is not part of a release yet; the program is
-  # attached to the workflow run for testing.
-  rust:
-    name: Rust version
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: rust
     steps:
       - uses: actions/checkout@v7
 
@@ -76,19 +32,10 @@ jobs:
       - name: Test
         run: cargo test --locked --no-fail-fast
 
-      - name: Build
-        run: cargo build --locked --release
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: devpilot-rust-x64
-          path: rust/target/release/devpilot.exe
-          retention-days: 14
-          if-no-files-found: error
-
   # Builds the same installers as a release (versioned 0.0.0-ci.<run>), so problems
-  # with publishing or the installer script show up before tagging. The installers
-  # are attached to the workflow run for testing.
+  # with building or the installer script show up before tagging. The program and its
+  # installer are attached to the workflow run for testing. Without DEVPILOT_REPOSITORY
+  # they do not look for updates, which would replace them with the last release.
   package-check:
     name: Package check (${{ matrix.arch }})
     needs: build-and-test
@@ -96,25 +43,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, arm64]
+        include:
+          - { arch: x64, target: x86_64-pc-windows-msvc }
+          - { arch: arm64, target: aarch64-pc-windows-msvc }
     env:
       VERSION: 0.0.0-ci.${{ github.run_number }}
       ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-
-      - name: Publish
-        run: >
-          dotnet publish DevPilot.csproj --configuration Release
-          --runtime win-${{ matrix.arch }} --self-contained true
-          -p:PublishReadyToRun=true
-          -p:VersionPrefix=0.0.0 -p:VersionSuffix=ci.${{ github.run_number }}
-          -p:RepositoryUrl=${{ github.server_url }}/${{ github.repository }}
-          --output artifacts/publish/${{ matrix.arch }}
+      - name: Build
+        shell: pwsh
+        env:
+          DEVPILOT_VERSION: ${{ env.VERSION }}
+        run: |
+          rustup target add ${{ matrix.target }}
+          cargo build --locked --release --target ${{ matrix.target }}
+          if ($LASTEXITCODE -ne 0) { throw "The build failed" }
+          $folder = New-Item -ItemType Directory "artifacts/publish/$env:ARCH"
+          Copy-Item "target/${{ matrix.target }}/release/devpilot.exe" "$folder/DevPilot.exe"
+          Copy-Item assets/icons-license.txt $folder
 
       - name: Install Inno Setup
         shell: pwsh
@@ -141,6 +89,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: devpilot-ci-${{ matrix.arch }}
-          path: artifacts/*-setup.exe
+          path: |
+            artifacts/*-setup.exe
+            artifacts/publish/${{ matrix.arch }}/DevPilot.exe
           retention-days: 14
           if-no-files-found: error

@@ -1,27 +1,13 @@
-# Created by https://www.toptal.com/developers/gitignore/api/dotnetcore
-# Edit at https://www.toptal.com/developers/gitignore?templates=dotnetcore
+# Rust build output
+/target/
 
-### DotnetCore ###
-# .NET Core build folders
-bin/
-obj/
-
-# Common node modules locations
-/node_modules
-/wwwroot/node_modules
-
-# End of https://www.toptal.com/developers/gitignore/api/dotnetcore
-# Visual Studio / Rider
-.vs/
-.idea/
-*.user
-*.suo
-
-# Test results
-TestResults/
-
-# Release build output (publish folders, installers, zips)
+# Release build output (programs, installers, zips)
 artifacts/
 
-# Rust build output
-rust/target/
+# Editors
+.vs/
+.idea/
+
+# Build output of the C# app, left behind when switching from the csharp branch
+bin/
+obj/

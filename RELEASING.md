@@ -82,7 +82,7 @@ The **Release** workflow then (about 15 minutes):
 
 1. checks the tag format and reads the version from it;
 2. builds and runs all tests at that tag;
-3. builds a self-contained installer and portable zip for **x64** and **ARM64**;
+3. builds an installer and a portable zip for **x64** and **ARM64**;
 4. publishes the GitHub Release with `SHA256SUMS.txt` and release notes: a "which file do I
    need" table followed by the merged pull requests grouped by label.
 
@@ -112,7 +112,8 @@ Follow it in the repository's **Actions** tab.
 re-create a published tag; people and tools treat a version as fixed.
 
 **The release needs rebuilding without code changes** (for example a runner problem): run the
-**Release** workflow manually from the Actions tab and enter the existing tag. It replaces the
+**Release** workflow manually from the Actions tab and enter the existing tag. For versions up to 1.2.2, which
+were a C# app, choose the `csharp` branch there. It replaces the
 files and notes of that release; the highest version stays marked "Latest".
 
 ## Useful commands

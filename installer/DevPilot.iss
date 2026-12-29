@@ -5,7 +5,9 @@
 ;            /DSourceDir=artifacts\publish\x64 /DOutputDir=artifacts installer\DevPilot.iss
 ;
 ; The defaults below let you compile it locally after:
-;   dotnet publish DevPilot.csproj -c Release -r win-x64 --self-contained -o artifacts\publish\x64
+;   cargo build --locked --release
+;   mkdir artifacts\publish\x64
+;   copy target\release\devpilot.exe artifacts\publish\x64\DevPilot.exe
 
 #ifndef AppVersion
   #define AppVersion "1.0.0"
@@ -60,7 +62,7 @@ MinVersion=10.0.19041
 
 OutputDir={#OutputDir}
 OutputBaseFilename={#AppName}-{#AppVersion}-win-{#Arch}-setup
-SetupIconFile=..\Assets\DevPilot.ico
+SetupIconFile=..\assets\DevPilot.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 WizardStyle=modern
@@ -76,6 +78,27 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+; DevPilot 1 brought .NET along. Its DevPilot.deps.json, which goes last, tells that it is there.
+[InstallDelete]
+Type: files; Name: "{app}\*.dll"; Check: ReplacesVersion1
+Type: files; Name: "{app}\createdump.exe"; Check: ReplacesVersion1
+Type: files; Name: "{app}\DevPilot.pdb"; Check: ReplacesVersion1
+Type: files; Name: "{app}\DevPilot.runtimeconfig.json"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\cs"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\de"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\es"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\fr"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\it"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\ja"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\ko"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\pl"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\pt-BR"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\ru"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\tr"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\zh-Hans"; Check: ReplacesVersion1
+Type: filesandordirs; Name: "{app}\zh-Hant"; Check: ReplacesVersion1
+Type: files; Name: "{app}\DevPilot.deps.json"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -93,7 +116,12 @@ Filename: "{app}\{#AppExe}"; Flags: nowait runasoriginaluser; Check: LaunchAfter
 ; User preferences in %LocalAppData%\DevPilot are kept on uninstall, like most apps.
 
 [Code]
-// True when DevPilot started this setup to update itself (see Services/Updates/UpdateService.cs).
+function ReplacesVersion1: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\DevPilot.deps.json'));
+end;
+
+// True when DevPilot started this setup to update itself (see src/updates.rs).
 function LaunchAfterUpdate: Boolean;
 begin
   Result := WizardSilent and (Pos('/LAUNCH', Uppercase(GetCmdTail)) > 0);

@@ -1,0 +1,3 @@
+# Users do not need the Visual C++ runtime: it becomes part of the program.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
