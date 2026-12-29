@@ -111,12 +111,18 @@ pub fn utc_offset() -> i64 {
 
 pub fn keep_awake(_: bool) {}
 
-pub fn starts_with_windows() -> bool {
-    false
+thread_local! {
+    /// Each test runs on its own thread, so they do not change it for each other.
+    static STARTS_WITH_WINDOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-pub fn set_starts_with_windows(_: bool) -> Result<(), String> {
-    Err(ONLY_WINDOWS.into())
+pub fn starts_with_windows() -> bool {
+    STARTS_WITH_WINDOWS.get()
+}
+
+pub fn set_starts_with_windows(on: bool) -> Result<(), String> {
+    STARTS_WITH_WINDOWS.set(on);
+    Ok(())
 }
 
 pub fn remove_old_startup_entry() {}

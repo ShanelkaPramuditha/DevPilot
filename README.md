@@ -36,14 +36,14 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 
 | Page | What you do there |
 |---|---|
-| **Installed** | Right-click a distribution for every action; double-click it to open a terminal |
+| **Installed** | Right-click a distribution for every action; double-click it to open a terminal; choose which distributions run after signing in to Windows |
 | **Available** | Install a distribution from the WSL catalog |
 | **Usage** | See live CPU, memory, disk, processes and ports; free cached memory |
 | **Storage** | See what the disk file of each distribution takes, and shrink it to give free space back to Windows; clean up caches and old files in Windows or a distribution, with a list of what is deleted and a warning where it matters; explore what fills a drive, a folder or a distribution |
 | **Remote Access** | Follow three steps: an SSH server, access from your network, Tailscale |
 | **Dev Tools** | Choose Windows or a distribution at the top, then install, update or remove tools |
 | **SSH**, **SSH Keys** | Manage the hosts in your SSH config, your key pairs and ssh-agent |
-| **Settings** | Turn WSL off when another program started it with Windows; choose how DevPilot starts, minimizes, closes, looks and updates |
+| **Settings** | Choose how DevPilot starts, minimizes, closes, looks and updates |
 
 ### Keyboard shortcuts
 

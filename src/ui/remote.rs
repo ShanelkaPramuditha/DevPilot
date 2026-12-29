@@ -232,7 +232,7 @@ impl App {
         }
     }
 
-    fn keep_running(&mut self, ctx: &egui::Context, distro: String, keep: bool) {
+    pub(super) fn keep_running(&mut self, ctx: &egui::Context, distro: String, keep: bool) {
         self.settings.keep_running.retain(|name| *name != distro);
         if keep {
             self.settings.keep_running.push(distro.clone());

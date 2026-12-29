@@ -30,7 +30,7 @@ pub struct Preferences {
     /// The user was told once that closing the window does not end DevPilot.
     pub tray_hint_shown: bool,
     pub startup_window: StartupWindow,
-    /// Turn WSL off when it runs shortly after Windows started.
+    /// Turn off what runs shortly after Windows started, except `keep_running`.
     pub turn_wsl_off: bool,
     /// The page to open on; none for the one used last.
     pub start_page: Option<String>,
@@ -221,7 +221,7 @@ impl Preferences {
         std::fs::rename(new, path)
     }
 
-    /// The choices on the Settings page as they were at first. What DevPilot remembered by itself,
+    /// The choices on the Settings page, and to turn WSL off, as they were at first. What DevPilot remembered by itself,
     /// and what other pages save, is kept.
     pub fn reset(&mut self) {
         let old = std::mem::take(self);

@@ -60,7 +60,7 @@ impl App {
     }
 
     fn startup_options(&mut self, ui: &mut Ui) -> bool {
-        let mut with_windows = *self.starts_with_windows.get_or_insert_with(platform::starts_with_windows);
+        let mut with_windows = self.starts_with_windows();
         let hint = "Useful with remote access: distributions you keep running are started too.";
         if switch(ui, &mut with_windows, "Start DevPilot when I sign in to Windows", hint) {
             self.set_starts_with_windows(with_windows);
@@ -73,10 +73,6 @@ impl App {
         let mut changed = false;
         ui.add_enabled_ui(with_windows, |ui| {
             changed = choose(ui, "When it starts with Windows", &mut self.settings.startup_window, &windows);
-            let text = "Turn WSL off if it is running after I sign in";
-            let hint = "Two minutes after you sign in. You get a minute to keep it on. Distributions you keep running \
-                        for remote access stay on.";
-            changed |= switch(ui, &mut self.settings.turn_wsl_off, text, hint);
         });
 
         let mut pages = vec![(None, "The page I used last")];
@@ -85,7 +81,11 @@ impl App {
         changed | choose(ui, "Open on page", &mut self.settings.start_page, &pages)
     }
 
-    fn set_starts_with_windows(&mut self, on: bool) {
+    pub(super) fn starts_with_windows(&mut self) -> bool {
+        *self.starts_with_windows.get_or_insert_with(platform::starts_with_windows)
+    }
+
+    pub(super) fn set_starts_with_windows(&mut self, on: bool) {
         if let Err(error) = platform::set_starts_with_windows(on) {
             self.error = Some(format!("The startup setting could not be changed: {error}"));
         }
