@@ -1256,7 +1256,8 @@ fn docker_is_not_asked_while_a_distribution_is_being_stopped() {
     wait(&mut harness, "the next read", |_| calls.lock().unwrap().iter().any(|call| call.contains("--distribution")));
 }
 
-/// The Docker page with a second unused volume, in a window that shows all of it.
+/// The Docker page with a second unused volume, in a window that shows all of it. A dialog still moves
+/// in the first frames after its content came, so the tests take some steps before they click in it.
 fn docker_page() -> (Harness<'static>, Calls) {
     let more = r#""Volumes":[{"Driver":"local","Links":"0","Name":"scratch","Size":"1GB"},"#;
     let sizes = DOCKER_SIZES.replace(r#""Volumes":["#, more);
@@ -1290,6 +1291,7 @@ fn several_things_are_chosen_in_the_table_and_removed_together() {
     harness.run_steps(2);
     harness.get_by_label("Remove 2 Chosen Volumes...").click();
     wait_for(&mut harness, "2 of 2 chosen");
+    harness.run_steps(5);
     harness.get_by_label("Remove").click();
     wait(&mut harness, "the command", |_| {
         called(&calls, "--distribution Ubuntu --user root --exec sh -s -- volume olddata scratch")
@@ -1311,6 +1313,7 @@ fn the_docker_page_is_filtered_by_words_and_use() {
     assert!(harness.query_by_label("Remove 1 Chosen Volume...").is_none());
     harness.get_by_label("Remove Unused Volumes...").click();
     wait_for(&mut harness, "0 of 1 chosen");
+    harness.run_steps(5);
     harness.get_by_label("Cancel").click();
     harness.run_steps(3);
 
@@ -1332,8 +1335,10 @@ fn a_click_on_a_row_shows_what_uses_it() {
     wait_for(&mut harness, "/var/lib/docker/volumes/pgdata/_data");
     wait_for(&mut harness, "at /data");
     // From there to the container, and to its logs.
+    harness.run_steps(5);
     harness.get_by_label("Details of web").click();
     wait_for(&mut harness, "1.2kB / 3MB");
+    harness.run_steps(5);
     harness.get_by_label("Show Logs").click();
     wait_for(&mut harness, "id f482b7ac");
 }
@@ -1343,12 +1348,14 @@ fn an_unused_volume_is_removed_from_its_details() {
     let (mut harness, calls) = docker_page();
     harness.get_by_label("scratch, 954 MB, No container").click();
     wait_for(&mut harness, "Volume in Ubuntu: 954 MB");
+    harness.run_steps(5);
     harness.get_by_label("Remove...").click();
     wait_for(&mut harness, "Cancel");
     // Reading the details has the same command line, only with another script.
     let count =
         |calls: &Calls| calls.lock().unwrap().iter().filter(|call| call.ends_with("sh -s -- volume scratch")).count();
     assert_eq!(count(&calls), 1);
+    harness.run_steps(5);
     harness.get_by_label("Remove").click();
     wait(&mut harness, "the command", |_| count(&calls) == 2);
 }
