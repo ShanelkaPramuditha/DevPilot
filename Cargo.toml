@@ -17,7 +17,7 @@ sha2 = "0.11.3"
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["accesskit"] }
 rfd = { version = "0.18", default-features = false }
-ureq = { version = "3", default-features = false, features = ["native-tls"] }
+ureq = { version = "3", default-features = false, features = ["native-tls", "win-system-proxy"] }
 windows-registry = "0.101"
 windows-sys = { version = "0.101", features = [
     "Wdk_System_SystemInformation",
