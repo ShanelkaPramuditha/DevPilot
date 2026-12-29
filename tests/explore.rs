@@ -117,6 +117,8 @@ fn distributions_and_the_system_are_kept() {
 fn the_script_finds_the_same_in_linux() {
     let (root, scan, _) = example("linux");
     write(&root, "with space/two  words", 4 * MB);
+    // Some shells turn "\t" into a tab when they print it.
+    write(&root, "back\\tslash", 2 * MB);
     let folder = root.to_string_lossy();
     let args = ["-s", "--", "1024", &folder];
     let output = devpilot::process::run("sh".as_ref(), &args, Some(linux::SCRIPT), None).unwrap();
@@ -125,13 +127,13 @@ fn the_script_finds_the_same_in_linux() {
     assert_eq!(&*tree.name, "Ubuntu");
     let names: Vec<_> = tree.children.iter().map(|child| (&*child.name, child.kind)).collect();
     // The last one is the space of the folder itself.
-    let expected = ["videos", "with space", "backup.zip", "many", "Small files"];
+    let expected = ["videos", "with space", "backup.zip", "back\\tslash", "many", "Small files"];
     assert_eq!(names.iter().map(|(name, _)| *name).collect::<Vec<_>>(), expected);
     assert_eq!(names[2].1, Kind::File);
     assert_eq!(&*tree.children[1].children[0].name, "two  words");
-    assert_eq!(tree.children[3].children[0].kind, Kind::Rest);
+    assert_eq!(tree.children[4].children[0].kind, Kind::Rest);
     // Linux also counts the folders themselves.
-    let without = scan.tree.bytes + (4 << 20);
+    let without = scan.tree.bytes + (6 << 20);
     assert!((without..without + (300 << 10)).contains(&tree.bytes), "{} and {without}", tree.bytes);
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -321,6 +321,10 @@ impl Explorer {
             ui.weak(format!("{text} could not be read, so more space is in use than shown here."));
         }
 
+        if scan.distro.is_none() && scan.root.parent().is_none() {
+            ui.weak("Windows keeps some of its files in several folders at once. They are counted in each of them.");
+        }
+
         ui.horizontal(|ui| {
             let is_folder = selected.as_ref().is_some_and(|(_, node, _)| node.kind == Kind::Folder);
             if widgets::icon_button(ui, icons::FOLDER, "Open", "Open the selected folder", is_folder).clicked()

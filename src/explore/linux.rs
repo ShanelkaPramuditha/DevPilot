@@ -12,7 +12,8 @@ use crate::wsl::Wsl;
 /// file. Only its own file system counts, not the Windows drives in it. $2 is the folder.
 pub const SCRIPT: &str = r#"
 du -akx "$2" 2>/dev/null | awk -v small="$1" '$1 >= small' | while IFS='	' read -r size path; do
-    if [ -d "$path" ] && [ ! -L "$path" ]; then echo "d $size $path"; else echo "f $size $path"; fi
+    if [ -d "$path" ] && [ ! -L "$path" ]; then kind=d; else kind=f; fi
+    printf '%s\n' "$kind $size $path"
 done
 exit 0
 "#;

@@ -25,6 +25,12 @@ fn safe_paths_are_tidied() {
 }
 
 #[test]
+fn a_source_without_a_name_is_no_drive() {
+    let found = mounts::parse("--- wsl.conf ---\n--- fstab ---\n// /srv/share drvfs defaults 0 0\n");
+    assert_eq!(found, [mount("", "/srv/share", false, true, false)]);
+}
+
+#[test]
 fn unsafe_paths_are_refused() {
     for input in [
         "",
