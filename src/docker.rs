@@ -6,6 +6,15 @@ use serde_json::Value;
 
 use crate::wsl::Wsl;
 
+/// Before each script: a Docker in rootless mode listens in a folder of its user, not where root looks.
+const FIND: &str = r#"
+if [ ! -S /var/run/docker.sock ]; then
+    for socket in /run/user/*/docker.sock; do
+        if [ -S "$socket" ]; then export DOCKER_HOST="unix://$socket"; break; fi
+    done
+fi
+"#;
+
 /// The docker of Docker Desktop on the Windows side is no use: without its integration it only explains itself.
 const SCRIPT: &str = r#"
 case "$(command -v docker)" in
@@ -126,6 +135,11 @@ pub struct Volume {
 }
 
 impl Docker {
+    /// Its data is in a disk of its own, not in the distribution.
+    pub fn is_desktop(&self) -> bool {
+        self.system == "Docker Desktop"
+    }
+
     /// The use of all cores together, 0 to 100.
     pub fn cpu_percent(&self) -> f64 {
         self.stats().map(|stats| stats.cpu_percent).sum::<f64>() / f64::from(self.cpus.max(1))
@@ -161,11 +175,13 @@ impl Wsl {
         if !self.runs(distro)? {
             return Ok(State::Stopped);
         }
-        let output = self.script(distro, SCRIPT, &[])?;
+        let output = self.script(distro, &format!("{FIND}{SCRIPT}"), &[])?;
         if let Some(why) = output.split_once("--- down ---\n") {
             return Ok(State::Down(why.1.trim().into()));
         }
-        Ok(if output.contains("--- missing ---") { State::Missing } else { State::Ready(parse(&output)) })
+        // A whole line: the command of a container can have any text in it.
+        let missing = output.lines().any(|line| line == "--- missing ---");
+        Ok(if missing { State::Missing } else { State::Ready(parse(&output)) })
     }
 
     /// Docker measures every volume for this, which can take long.
@@ -173,7 +189,7 @@ impl Wsl {
         if !self.runs(distro)? {
             return Err(format!("{distro} is stopped."));
         }
-        let output = self.long_script(distro, true, SIZES, &[], &|_| {})?;
+        let output = self.long_script(distro, true, &format!("{FIND}{SIZES}"), &[], &|_| {})?;
         let (mut kinds, mut images, mut volumes) = (Vec::new(), Vec::new(), Vec::new());
         for value in objects(output.lines()) {
             if value["Type"].is_string() {
@@ -205,7 +221,7 @@ impl Wsl {
         if !self.runs(distro)? {
             return Err(format!("{distro} is stopped."));
         }
-        let output = self.script(distro, LOGS, &[container])?;
+        let output = self.script(distro, &format!("{FIND}{LOGS}"), &[container])?;
         let codes = Regex::new("\u{1b}(\\[[0-?]*[ -/]*[@-~]|\\][^\u{7}\u{1b}]*(\u{7}|\u{1b}\\\\)|[@-Z\\\\^_])")
             .expect("the pattern is valid");
         let plain = |line: &str| {

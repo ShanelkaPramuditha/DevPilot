@@ -6,12 +6,10 @@ use eframe::egui::{self, RichText, ScrollArea, Ui};
 
 use super::actions::Action;
 use super::usage::{INTERVALS, tile};
-use super::{App, Dialog, Message, Page, icons, theme, widgets};
+use super::{App, Dialog, Installed, Message, Page, icons, theme, widgets};
 use crate::core::format;
 use crate::docker::{Container, Docker, Image, Kind, Network, Sizes, State, Volume};
 
-/// Docker itself measures for a second or two.
-const FASTEST: Duration = Duration::from_secs(5);
 /// How often open logs are read again.
 const LOG_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -54,7 +52,9 @@ impl App {
         if self.page != Page::Docker || ctx.input(|input| input.viewport().minimized == Some(true)) {
             return;
         }
-        if !self.own_distros().any(|d| Some(&d.name) == self.docker.distro.as_ref()) {
+        // Without a list, for example while WSL does not answer, the chosen one stays.
+        let listed = matches!(self.installed, Installed::Ready(_));
+        if listed && !self.own_distros().any(|d| Some(&d.name) == self.docker.distro.as_ref()) {
             // One that runs can be shown right away.
             let first = self.own_distros().max_by_key(|d| (d.running, d.is_default)).map(|d| d.name.clone());
             if first != self.docker.distro {
@@ -89,7 +89,7 @@ impl App {
         }
         self.docker.reading = true;
         let next = Duration::from_secs(self.settings.usage_interval);
-        let next = if next.is_zero() { Duration::from_secs(365 * 24 * 3600) } else { next.max(FASTEST) };
+        let next = if next.is_zero() { Duration::from_secs(365 * 24 * 3600) } else { next };
         self.docker.due = Some(now + next);
         self.work(ctx, move |wsl| {
             let state = wsl.docker(&distro);
@@ -107,8 +107,16 @@ impl App {
 
     pub(super) fn docker_page(&mut self, ui: &mut Ui) {
         let Some(distro) = self.docker.distro.clone() else {
-            let text = "Choose one on the Available page.";
-            return widgets::placeholder(ui, icons::CUBE, "Install a distribution first", text);
+            return match &self.installed {
+                Installed::Loading => widgets::placeholder(ui, "", "Looking for distributions...", ""),
+                Installed::Failed(error) => {
+                    widgets::placeholder(ui, icons::WARNING, "The distributions could not be read", error);
+                }
+                Installed::NoWsl | Installed::Ready(_) => {
+                    let text = "Choose one on the Available page.";
+                    widgets::placeholder(ui, icons::CUBE, "Install a distribution first", text);
+                }
+            };
         };
 
         let mut chosen = distro.clone();
@@ -162,7 +170,7 @@ impl App {
                         }),
                         Some(Ok(sizes)) => {
                             let idle = self.busy.is_none();
-                            if data(ui, &sizes.kinds, idle) {
+                            if data(ui, &sizes.kinds, !docker.is_desktop(), idle) {
                                 request = Some(Action::CleanUp(distro.clone()));
                             }
                             images(ui, &sizes.images);
@@ -180,6 +188,7 @@ impl App {
             self.settings.usage_interval = interval;
             self.save_settings();
             self.docker.due = None;
+            self.usage.interval_changed();
         }
         if chosen != distro {
             self.docker.choose(Some(chosen));
@@ -289,11 +298,14 @@ fn details(container: &Container) -> String {
 }
 
 /// Returns true when the user wants to clean up.
-fn data(ui: &mut Ui, kinds: &[Kind], idle: bool) -> bool {
+fn data(ui: &mut Ui, kinds: &[Kind], can_clean: bool, idle: bool) -> bool {
     widgets::card(ui, |ui| {
         let clean_up = ui.horizontal(|ui| {
             ui.strong("What Docker keeps on the disk");
             widgets::right_aligned(ui, |ui| {
+                if !can_clean {
+                    return false;
+                }
                 let hint = "Can delete unused images and the build cache. Volumes and containers are kept.";
                 widgets::icon_button(ui, icons::BROOM, "Clean Up...", "", idle).on_hover_text(hint).clicked()
             })

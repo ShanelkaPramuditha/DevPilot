@@ -1111,3 +1111,48 @@ fn a_stopped_distribution_is_only_asked_about_docker_after_a_click() {
     harness.get_by_label("Start Debian").click();
     wait(&mut harness, "the start", |_| called(&calls, "--distribution Debian --exec sleep infinity"));
 }
+
+#[test]
+fn docker_desktop_is_not_offered_for_cleaning_up() {
+    for (system, offered) in [("Ubuntu 24.04.5 LTS", true), ("Docker Desktop", false)] {
+        let (mut harness, _) = app(move |args, stdin| match stdin.contains("docker stats") {
+            true => ok(&DOCKER.replace("Ubuntu 24.04.5 LTS", system)),
+            false => docker_answer(args, stdin),
+        });
+        wait_for(&mut harness, "Ubuntu, running");
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+        wait_for(&mut harness, "pgdata, 4.7 GB, web");
+        assert_eq!(harness.query_by_label("Clean Up...").is_some(), offered, "{system}");
+    }
+}
+
+#[test]
+fn the_docker_page_keeps_its_distribution_while_wsl_does_not_answer() {
+    let broken = Arc::new(AtomicBool::new(false));
+    let breaks = broken.clone();
+    let (wsl, calls) = wsl_with_distros(move |args, stdin| match args {
+        ["--list", ..] if breaks.load(Ordering::Relaxed) => failed("The service does not answer."),
+        ["--list", ..] => ok("  NAME STATE VERSION\n* Ubuntu Running 2\n  Debian Running 2\n"),
+        _ => docker_answer(args, stdin),
+    });
+    let mut app = App::new(wsl, None, None);
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    harness.step();
+    assert!(harness.query_by_label("Install a distribution first").is_none());
+    wait_for(&mut harness, "web, Up 5 minutes");
+    harness.get_by_label("Distribution").click();
+    harness.run_steps(5);
+    harness.get_by_label("Debian").click();
+    wait(&mut harness, "Debian", |_| calls.lock().unwrap().iter().any(|call| call.contains("--distribution Debian")));
+
+    broken.store(true, Ordering::Relaxed);
+    harness.key_press(Key::F5);
+    wait_for(&mut harness, "WSL does not answer");
+    broken.store(false, Ordering::Relaxed);
+    calls.lock().unwrap().clear();
+    harness.key_press(Key::F5);
+    wait_for(&mut harness, "web, Up 5 minutes");
+    wait(&mut harness, "the next read", |_| calls.lock().unwrap().iter().any(|call| call.contains("--distribution")));
+    assert!(!calls.lock().unwrap().iter().any(|call| call.contains("--distribution Ubuntu")));
+}

@@ -48,6 +48,12 @@ impl UsagePage {
         self.due = None;
     }
 
+    /// The charts have one interval.
+    pub fn interval_changed(&mut self) {
+        self.history.clear();
+        self.measure_soon();
+    }
+
     pub fn receive(&mut self, result: Result<Snapshot, String>) {
         self.measuring = false;
         match result.as_ref().ok().and_then(|snapshot| snapshot.vm.as_ref()) {
@@ -201,9 +207,7 @@ impl App {
         if interval != self.settings.usage_interval {
             self.settings.usage_interval = interval;
             self.save_settings();
-            // The charts have one interval.
-            self.usage.history.clear();
-            self.usage.measure_soon();
+            self.usage.interval_changed();
         }
         if select.is_some() {
             self.usage.selected = select;

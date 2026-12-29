@@ -80,6 +80,9 @@ fn sizes_are_read_with_the_largest_first() {
 #[test]
 fn it_says_why_there_is_nothing_to_show() {
     assert!(matches!(docker("--- missing ---\n").docker("Ubuntu"), Ok(State::Missing)));
+    // Only as a line of its own.
+    let text = "--- info ---\n29|4|1|x\n--- containers ---\n{\"Command\":\"echo --- missing ---\",\"Names\":\"a\"}\n";
+    assert!(matches!(docker(text).docker("Ubuntu"), Ok(State::Ready(_))));
     let down = "--- down ---\nCannot connect to the Docker daemon at unix:///var/run/docker.sock.\n";
     let Ok(State::Down(why)) = docker(down).docker("Ubuntu") else { panic!("it is down") };
     assert_eq!(why, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.");
