@@ -27,6 +27,8 @@ pub struct Preferences {
     /// Closing the window keeps DevPilot running in the notification area.
     pub close_to_tray: bool,
     pub minimize_to_tray: bool,
+    /// The user was told once that closing the window does not end DevPilot.
+    pub tray_hint_shown: bool,
     pub startup_window: StartupWindow,
     /// The page to open on; none for the one used last.
     pub start_page: Option<String>,
@@ -60,6 +62,7 @@ impl Default for Preferences {
             maximized: false,
             close_to_tray: false,
             minimize_to_tray: false,
+            tray_hint_shown: false,
             startup_window: StartupWindow::Minimized,
             start_page: None,
             last_page: None,
@@ -155,6 +158,8 @@ impl Preferences {
             maximized: flag("maximized", default.maximized),
             close_to_tray: flag("closeToTray", default.close_to_tray),
             minimize_to_tray: flag("minimizeToTray", default.minimize_to_tray),
+            // Files from before this was saved: with that option on, the user has seen it.
+            tray_hint_shown: flag("trayHintShown", flag("closeToTray", default.tray_hint_shown)),
             startup_window: value_of(&STARTUP_WINDOWS, &saved["startupWindow"], default.startup_window),
             start_page: text("startPage"),
             last_page: text("lastPage"),
@@ -188,6 +193,7 @@ impl Preferences {
             "maximized": self.maximized,
             "closeToTray": self.close_to_tray,
             "minimizeToTray": self.minimize_to_tray,
+            "trayHintShown": self.tray_hint_shown,
             "startupWindow": name_of(&STARTUP_WINDOWS, self.startup_window),
             "startPage": self.start_page,
             "lastPage": self.last_page,
@@ -218,6 +224,7 @@ impl Preferences {
             window: old.window,
             maximized: old.maximized,
             last_page: old.last_page,
+            tray_hint_shown: old.tray_hint_shown,
             keep_running: old.keep_running,
             last_update_check: old.last_update_check,
             available_version: old.available_version,

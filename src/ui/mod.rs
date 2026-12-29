@@ -211,7 +211,6 @@ pub struct App {
     keys: keys::KeysPage,
 
     tray: Option<Tray>,
-    tray_hint_shown: bool,
     /// The window is only an icon in the notification area.
     hidden: bool,
     minimized: bool,
@@ -274,7 +273,6 @@ impl App {
             ssh: Default::default(),
             keys: Default::default(),
             tray: None,
-            tray_hint_shown: false,
             hidden: false,
             minimized: false,
             keep_awake: None,

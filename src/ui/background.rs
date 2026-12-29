@@ -79,9 +79,12 @@ impl App {
             if self.tray.is_some() && self.settings.close_to_tray {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.hide(ctx);
-                if let Some(tray) = self.tray.as_ref().filter(|_| !std::mem::replace(&mut self.tray_hint_shown, true)) {
+                // Once, not at every close.
+                if let Some(tray) = self.tray.as_ref().filter(|_| !self.settings.tray_hint_shown) {
                     let text = "Open it from the notification area. Right-click the icon to exit.";
                     tray.notify("DevPilot is still running", text);
+                    self.settings.tray_hint_shown = true;
+                    self.save_settings();
                 }
                 return;
             }

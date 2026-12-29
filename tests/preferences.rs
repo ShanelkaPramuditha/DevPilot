@@ -10,6 +10,7 @@ fn changed() -> Preferences {
         theme: ThemePreference::Dark,
         window: Some([1200.0, 800.0]),
         close_to_tray: true,
+        tray_hint_shown: true,
         startup_window: StartupWindow::Hidden,
         start_page: Some("Usage".into()),
         notify: false,
@@ -51,6 +52,7 @@ fn a_reset_keeps_what_is_not_on_the_settings_page() {
     let mut preferences = changed();
     preferences.reset();
     let expected = Preferences {
+        tray_hint_shown: true,
         window: Some([1200.0, 800.0]),
         keep_running: vec!["Ubuntu".into()],
         last_update_check: 1_800_000_000,
@@ -81,5 +83,21 @@ fn the_settings_of_version_1_are_taken_over() {
     // Only until this version has saved its own.
     Preferences::default().save(Some(&path)).unwrap();
     assert_eq!(Preferences::load(Some(&path)), Preferences::default());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn the_hint_about_the_notification_area_is_shown_once() {
+    let folder = std::env::temp_dir().join(format!("devpilot-hint-{}", std::process::id()));
+    let path = folder.join("settings.json");
+    // Turned on now: the user has not seen it, and then sees it once.
+    for shown in [false, true] {
+        let preferences = Preferences { close_to_tray: true, tray_hint_shown: shown, ..Default::default() };
+        preferences.save(Some(&path)).unwrap();
+        assert_eq!(Preferences::load(Some(&path)).tray_hint_shown, shown);
+    }
+    // From before DevPilot remembered it.
+    fs::write(&path, r#"{"closeToTray":true}"#).unwrap();
+    assert!(Preferences::load(Some(&path)).tray_hint_shown);
     fs::remove_dir_all(folder).unwrap();
 }
