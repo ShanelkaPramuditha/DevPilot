@@ -3,7 +3,7 @@
 pub mod config;
 pub mod keys;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::Duration;
@@ -76,7 +76,24 @@ fn config_arguments(config: &Path) -> Vec<OsString> {
 pub fn connect(alias: &str, config: &Path) -> Result<Child, String> {
     let mut args = config_arguments(config);
     args.push(alias.into());
-    platform::open_console(&client().ok_or(MISSING)?, &args)
+    let client = client().ok_or(MISSING)?;
+    match connect_arguments(&client, &args).filter(|_| cfg!(windows)) {
+        Some(command) => platform::open_command_line(&command),
+        None => platform::open_console(&client, &args),
+    }
+}
+
+/// The arguments of cmd.exe that keep the window open when ssh itself fails, which it tells by 255.
+/// `None` when they contain something that cmd.exe would read as its own.
+pub fn connect_arguments(client: &Path, args: &[OsString]) -> Option<String> {
+    let words = std::iter::once(client.as_os_str()).chain(args.iter().map(OsString::as_os_str));
+    let quoted = |word: &OsStr| {
+        let word = word.to_str().filter(|word| !word.contains(['"', '%']) && !word.contains(char::is_control))?;
+        // A backslash before the closing quote would make it part of the text.
+        (!word.ends_with('\\')).then(|| format!("\"{word}\""))
+    };
+    let command = words.map(quoted).collect::<Option<Vec<_>>>()?.join(" ");
+    Some(format!("/s /c \"{command} & if errorlevel 255 pause\""))
 }
 
 /// Tries to log in with keys only, without asking anything.

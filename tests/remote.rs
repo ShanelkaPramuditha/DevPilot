@@ -164,3 +164,18 @@ fn the_ssh_setup_works_without_a_config_file_in_etc() {
     std::fs::remove_dir_all(root).unwrap();
     assert!(output.succeeded() && written.contains("Port 2022"), "{}", output.stderr);
 }
+
+/// The window closes with the script, so nobody could read what went wrong.
+#[cfg(unix)]
+#[test]
+fn a_failed_tailscale_setup_waits_before_its_window_closes() {
+    // Everything it calls is replaced by something harmless; signing in fails.
+    let fakes = "curl() { :; }\ntailscaled() { :; }\npgrep() { :; }\nsystemctl() { :; }\nmkdir() { :; }\nsleep() { :; }\n\
+                 tailscale() { echo 'cannot sign in'; return 3; }\n";
+    let script = format!("{fakes}{}", remote::tailscale_script("none"));
+    let args = ["-c", script.as_str(), "sh", "pc"];
+    let output = devpilot::process::run("sh".as_ref(), &args, Some("\n"), None).unwrap();
+    assert_eq!(output.code, Some(3));
+    let (_, after) = output.stdout.split_once("cannot sign in").unwrap();
+    assert!(after.contains("Press Enter to close this window."), "{}", output.stdout);
+}

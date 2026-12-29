@@ -256,3 +256,17 @@ fn a_new_key_gets_a_name_without_any_files() {
     fs::remove_dir_all(folder).unwrap();
     assert_eq!(names, ["id_ed25519_2", "id_rsa_2"]);
 }
+
+#[test]
+fn a_failed_connection_can_be_read() {
+    let client = Path::new(r"C:\Windows\System32\OpenSSH\ssh.exe");
+    let args = |all: &[&str]| all.iter().map(Into::into).collect::<Vec<_>>();
+    assert_eq!(
+        ssh::connect_arguments(client, &args(&["-F", r"C:\My Files\config", "a&b"])).unwrap(),
+        r#"/s /c ""C:\Windows\System32\OpenSSH\ssh.exe" "-F" "C:\My Files\config" "a&b" & if errorlevel 255 pause""#
+    );
+    // These could run something else.
+    for alias in [r#"a" & calc & ""#, "%PATH%", "a\nb", r"a\"] {
+        assert_eq!(ssh::connect_arguments(client, &args(&[alias])), None, "{alias}");
+    }
+}

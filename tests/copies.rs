@@ -119,3 +119,20 @@ fn a_backup_suggests_its_whole_name() {
         assert_eq!(names::of_backup(file), name, "{file}");
     }
 }
+
+#[test]
+fn a_failed_import_or_move_leaves_no_new_folder() {
+    let (_, _, root) = plan("left");
+    let (new, own) = (root.join("new"), root.join("own"));
+    std::fs::create_dir_all(&own).unwrap();
+    let (wsl, _) = wsl(|args, _| if args[0] == "--terminate" { ok("") } else { failed("The file is damaged.") });
+
+    // A folder that was there already is the user's own.
+    for (folder, stays) in [(&new, false), (&own, true)] {
+        assert!(wsl.import("Copy", folder, Path::new("backup.tar")).is_err());
+        assert_eq!(folder.exists(), stays, "import to {}", folder.display());
+        assert!(wsl.move_to("Copy", folder).is_err());
+        assert_eq!(folder.exists(), stays, "move to {}", folder.display());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

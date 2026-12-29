@@ -2,6 +2,7 @@
 
 mod support;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -603,3 +604,37 @@ fn distributions_to_keep_running_are_kept_from_the_start() {
     wait(&mut harness, "the start", |_| called(&calls, "--distribution Ubuntu --exec sleep infinity"));
     std::fs::remove_file(settings).unwrap();
 }
+
+#[test]
+fn a_short_message_is_seen_while_something_runs() {
+    let finish = Arc::new(AtomicBool::new(false));
+    let finished = finish.clone();
+    let (mut harness, _) = app(move |args, stdin| match args {
+        ["--terminate", ..] => {
+            while !finished.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(20));
+            }
+            ok("")
+        }
+        ["--list", ..] => ok(LIST),
+        _ if stdin.contains("pgrep -x sshd") => ok(CONNECTED),
+        _ => ok("dev\n"),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.get_by_label("Stop Ubuntu").click();
+    wait_for(&mut harness, "Stopping Ubuntu...");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "Copy ssh dev@pc");
+    harness.get_by_label("Copy ssh dev@pc").scroll_to_me();
+    harness.run_steps(5);
+    harness.get_by_label("Copy ssh dev@pc").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Copied: ssh dev@pc").is_some());
+    // Then the work is shown again.
+    wait(&mut harness, "the end of the message", |h| h.query_by_label("Copied: ssh dev@pc").is_none());
+    assert!(harness.query_by_label("Stopping Ubuntu...").is_some());
+    finish.store(true, Ordering::Relaxed);
+}
+
+const CONNECTED: &str = "pm|apt-get\nsystemd|yes\nsshd|no\nsshrunning|no\ntailscale|yes\n--- tailscale ---\n\
+                         {\"BackendState\": \"Running\", \"Self\": {\"DNSName\": \"pc.tail.ts.net.\"}}\n";

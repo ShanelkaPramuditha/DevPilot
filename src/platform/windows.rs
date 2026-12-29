@@ -295,6 +295,13 @@ pub fn set_starts_with_windows(on: bool) -> Result<(), String> {
     key.set_string(RUN_NAME, command).map_err(|error| error.message())
 }
 
+/// The first test builds had an entry with a name of their own, which no option shows or removes.
+pub fn remove_old_startup_entry() {
+    if let Ok(key) = CURRENT_USER.options().read().write().open(RUN) {
+        let _ = key.remove_value("DevPilot (Rust)");
+    }
+}
+
 /// Whether the setup installed this copy, and for whom.
 pub fn install_kind() -> InstallKind {
     // Inno Setup's entry for the AppId in installer/DevPilot.iss.

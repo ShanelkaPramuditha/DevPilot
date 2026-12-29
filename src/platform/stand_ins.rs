@@ -93,6 +93,8 @@ pub fn set_starts_with_windows(_: bool) -> Result<(), String> {
     Err(ONLY_WINDOWS.into())
 }
 
+pub fn remove_old_startup_entry() {}
+
 pub fn install_kind() -> InstallKind {
     InstallKind::Portable
 }

@@ -222,6 +222,8 @@ pub fn tailscale_script(manager: &str) -> String {
 }
 
 const TAILSCALE: &str = r#"set -e
+# The window closes with this script, so an error has to wait until it was read.
+trap 'if [ $? != 0 ]; then echo; printf "It failed. Press Enter to close this window."; read -r _ || true; fi' EXIT
 command -v curl >/dev/null 2>&1 || { @CURL@; }
 if ! command -v tailscale >/dev/null 2>&1; then
     curl -fsSL https://tailscale.com/install.sh | sh
