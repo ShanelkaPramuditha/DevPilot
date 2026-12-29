@@ -18,6 +18,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_SPARSE_FILE, GetCompressedFileSizeW, GetDiskFreeSpaceExW,
     GetDriveTypeW, GetLogicalDrives, INVALID_FILE_SIZE,
 };
+use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
@@ -73,6 +74,19 @@ pub fn storage(name: &str) -> Storage {
         Some(Storage { location: Some(folder.into()), disk_bytes, disk_file, sparse })
     };
     find().unwrap_or_default()
+}
+
+/// The folder of every distribution in that list, also when wsl.exe does not answer.
+pub fn distro_folders() -> Vec<(String, PathBuf)> {
+    let Ok(lxss) = CURRENT_USER.open(LXSS) else {
+        return Vec::new();
+    };
+    let folder = |id: String| {
+        let key = lxss.open(id).ok()?;
+        let folder = key.get_string("BasePath").ok()?;
+        Some((key.get_string("DistributionName").ok()?, folder.strip_prefix(r"\\?\").unwrap_or(&folder).into()))
+    };
+    lxss.keys().map(|ids| ids.filter_map(folder).collect()).unwrap_or_default()
 }
 
 /// Whether the list WSL keeps in the registry has any distribution.
@@ -219,8 +233,12 @@ pub fn drive_space(folder: &str) -> Option<(String, u64)> {
 
 /// The drives of this PC, without those on the network.
 pub fn drives() -> Vec<Drive> {
-    // SAFETY: this call takes nothing.
-    let letters = unsafe { GetLogicalDrives() };
+    // SAFETY: neither call takes a pointer that is used. Without the first one, Windows may ask for a
+    // disk when a card reader is empty. It only counts for this thread, which ends afterwards.
+    let letters = unsafe {
+        SetThreadErrorMode(SEM_FAILCRITICALERRORS, null_mut());
+        GetLogicalDrives()
+    };
     let drive = |index: u8| {
         let root = format!("{}:\\", char::from(b'A' + index));
         let path = wide(&root);

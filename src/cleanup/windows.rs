@@ -66,7 +66,10 @@ impl Folders {
             "go-modules" => vec![home.join("go").join("pkg").join("mod")],
             "gradle" => vec![home.join(".gradle").join("caches")],
             "nuget" => vec![home.join(".nuget").join("packages"), local.join("NuGet").join("v3-cache")],
-            "huggingface" => vec![home.join(".cache").join("huggingface")],
+            // The login is stored next to these.
+            "huggingface" => {
+                ["hub", "xet", "datasets"].map(|part| home.join(".cache").join("huggingface").join(part)).into()
+            }
             _ => Vec::new(),
         };
         // A variable that is not set would otherwise lead to the current folder. A link may lead to

@@ -59,7 +59,8 @@ folders() {
     gradle) echo "$HOME/.gradle/caches" ;;
     nuget) echo "$HOME/.nuget/packages" ;;
     composer) echo "$HOME/.cache/composer" ;;
-    huggingface) echo "$HOME/.cache/huggingface" ;;
+    # The login is stored next to these.
+    huggingface) printf '%s/.cache/huggingface/%s\n' "$HOME" hub "$HOME" xet "$HOME" datasets ;;
     trash) echo "$HOME/.local/share/Trash" ;;
     esac | while IFS= read -r folder; do
         # A link may lead to files that are no cache.
@@ -72,6 +73,8 @@ old_logs() {
 }
 has_docker() {
     case "$(command -v docker)" in ''|/mnt/[a-z]/*|*/'Program Files'/*) return 1 ;; esac
+    # Its data is in a disk of its own, not in this distribution.
+    system=$(timeout 30 docker info --format '{{.OperatingSystem}}') && [ "$system" != 'Docker Desktop' ]
 }
 measure() {
     case $1 in

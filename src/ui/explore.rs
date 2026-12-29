@@ -149,12 +149,8 @@ impl App {
     fn delete(&mut self, way: Way) {
         let Some(scan) = &self.storage.explorer.scan else { return };
         let Some((path, node)) = scan.path(&way).zip(scan.tree.at(&way)) else { return };
-        let mut wsl_files: Vec<(String, PathBuf)> = self
-            .distros()
-            .iter()
-            .flat_map(|d| [d.disk_file.clone(), d.location.as_ref().map(PathBuf::from)].map(|file| (&d.name, file)))
-            .filter_map(|(name, file)| Some((name.clone(), file?)))
-            .collect();
+        // Not from the list on the Installed page, which is empty when WSL does not answer.
+        let mut wsl_files = platform::distro_folders();
         wsl_files.extend(docker_disk(&platform::local_data()).map(|(file, _)| ("Docker Desktop".into(), file)));
         let home = std::env::home_dir().into_iter().collect::<Vec<_>>();
         if let Some(reason) = explore::why_keep(&path, &wsl_files, &platform::system_folders(), &home) {

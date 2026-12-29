@@ -151,3 +151,28 @@ fn a_distribution_is_scanned_from_inside() {
     assert!(scan.path(&scan.tree.largest(1)[0]).unwrap().ends_with("home/me/film.mp4"));
     assert_eq!(scan.distro.as_deref(), Some("Ubuntu"));
 }
+
+#[test]
+fn files_on_the_network_and_in_distributions_are_kept() {
+    let reason = |path: &str| why_keep(path.as_ref(), &[], &[], &[]);
+    for path in [r"\\wsl.localhost\Ubuntu\home", r"\\server\share\x", r"\\?\UNC\server\share\x"] {
+        assert!(reason(path).is_some(), "{path}");
+    }
+    assert_eq!(reason(r"\\?\C:\data"), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_lead_around_the_protection() {
+    let root = temporary("protected");
+    write(&root, "data/wsl/ext4.vhdx", 1);
+    write(&root, "data/other", 1);
+    std::os::unix::fs::symlink(root.join("data"), root.join("link")).unwrap();
+    let wsl = [("Ubuntu".to_string(), root.join("data/wsl/ext4.vhdx"))];
+    let reason = |path: &str| why_keep(&root.join(path), &wsl, &[], &[]);
+    for path in ["link/wsl/ext4.vhdx", "link/wsl", "data/../data/wsl"] {
+        assert!(reason(path).is_some(), "{path}");
+    }
+    assert_eq!(reason("link/other"), None);
+    std::fs::remove_dir_all(root).unwrap();
+}

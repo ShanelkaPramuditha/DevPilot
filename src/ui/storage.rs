@@ -50,11 +50,6 @@ impl App {
             return self.explore_page(ui);
         }
 
-        let disks = match &self.storage.disks {
-            Some(Ok(disks)) => disks,
-            Some(Err(error)) => return widgets::placeholder(ui, icons::WARNING, "The disks could not be read", error),
-            None => return widgets::placeholder(ui, "", "Measuring the disks...", ""),
-        };
         let idle = self.busy.is_none();
         let mut chosen = None;
         let mut open_folder = None;
@@ -78,6 +73,13 @@ impl App {
                     .clicked();
             });
             ui.add_space(4.0);
+            let disks = match &self.storage.disks {
+                Some(Ok(disks)) => disks,
+                Some(Err(error)) => {
+                    return widgets::placeholder(ui, icons::WARNING, "The disks could not be read", error);
+                }
+                None => return widgets::placeholder(ui, "", "Measuring the disks...", ""),
+            };
             if disks.rows.is_empty() && disks.docker.is_none() {
                 return;
             }

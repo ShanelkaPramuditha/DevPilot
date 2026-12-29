@@ -26,13 +26,18 @@ fn write(root: &Path, file: &str, kilobytes: usize) -> PathBuf {
 /// Runs the script for real, in a home and a system that are only folders.
 #[cfg(unix)]
 fn run(root: &Path, args: &[&str]) -> String {
+    run_with(root, "", args)
+}
+
+#[cfg(unix)]
+fn run_with(root: &Path, docker: &str, args: &[&str]) -> String {
     let system = root.display().to_string();
     let script = linux::script().replace("/var/", &format!("{system}/var/"));
     // Nothing of this PC is cleaned.
-    for program in ["apt-get", "docker"] {
+    for (program, script) in [("apt-get", ""), ("docker", docker)] {
         use std::os::unix::fs::PermissionsExt;
         let file = write(root, &format!("bin/{program}"), 0);
-        std::fs::write(&file, "#!/bin/sh\n").unwrap();
+        std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(file, PermissionsExt::from_mode(0o755)).unwrap();
     }
     let safe = format!("HOME={system}/home\nPATH={system}/bin:$PATH\n{script}");
@@ -79,6 +84,35 @@ fn only_the_chosen_caches_are_emptied() {
     assert!(!root.join("home/.npm/_cacache/a").exists() && !module.exists());
     assert!(precious.exists() && npm.exists() && pip.exists());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn the_login_of_hugging_face_is_kept() {
+    let root = temporary("huggingface");
+    let model = write(&root, "home/.cache/huggingface/hub/model", 3000);
+    let token = write(&root, "home/.cache/huggingface/token", 1);
+    assert_eq!(run(&root, &["clean", "huggingface"]), "");
+    assert!(!model.exists() && token.exists());
+
+    let model = write(&root, "home/.cache/huggingface/xet/model", 3000);
+    let folders = Folders { local: root.join("local"), home: root.join("home"), temporary: root.join("temp") };
+    let found = windows::find(&folders);
+    assert_eq!(found.iter().map(|f| f.kind.id).collect::<Vec<_>>(), ["huggingface"]);
+    windows::clean(&folders, &found);
+    assert!(!model.exists() && token.exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn docker_desktop_is_not_part_of_a_distribution() {
+    for (system, expected) in [("Ubuntu 24.04", "docker Images|2GB\n"), ("Docker Desktop", "")] {
+        let root = temporary("docker");
+        let docker = format!("case $1 in info) echo '{system}' ;; system) echo 'docker Images|2GB' ;; esac");
+        assert_eq!(run_with(&root, &docker, &["measure", "docker-images"]), expected, "{system}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(unix)]

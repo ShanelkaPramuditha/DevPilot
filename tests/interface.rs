@@ -806,3 +806,14 @@ fn a_distribution_can_be_explored_but_not_changed() {
     assert!(harness.query_by_label("Show in File Explorer").is_some());
     assert!(harness.query_by_label("Delete...").is_none());
 }
+
+#[test]
+fn windows_can_be_cleaned_up_when_wsl_does_not_answer() {
+    let (wsl, _) = wsl_with_disks(|_, _| failed("The service does not answer."), |_| Storage::default());
+    let mut app = App::new(wsl, None, None);
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    harness.run_steps(3);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.run_steps(5);
+    assert!(harness.query_by_label("Clean up Windows").is_some());
+}

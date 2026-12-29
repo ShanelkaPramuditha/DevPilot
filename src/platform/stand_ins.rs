@@ -37,6 +37,10 @@ pub fn empty_recycle_bin() -> Result<(), String> {
     Err(ONLY_WINDOWS.into())
 }
 
+pub fn distro_folders() -> Vec<(String, PathBuf)> {
+    Vec::new()
+}
+
 pub fn has_distros() -> bool {
     false
 }

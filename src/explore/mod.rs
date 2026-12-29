@@ -126,6 +126,7 @@ impl Scan {
 /// Measures a folder with everything in it. `None` when it was stopped.
 pub fn scan(root: &Path, progress: &Progress) -> Result<Option<Scan>, String> {
     // A link to a folder is only followed here, where the user chose it.
+    let root = &std::path::absolute(root).map_err(|error| error.to_string())?;
     fs::read_dir(root).map_err(|error| format!("{} could not be read: {error}", root.display()))?;
     // Waiting for the drive takes longer than the work, so some more threads than cores help.
     let helpers = AtomicIsize::new(thread::available_parallelism().map_or(4, |cores| cores.get().min(16) as isize));
@@ -214,16 +215,36 @@ pub fn is_within(path: &Path, folder: &Path) -> bool {
     parts(path).starts_with(&parts(folder))
 }
 
+/// Whether a path is like "\\\\server\\share". Files of distributions have such paths too.
+fn is_on_network(path: &Path) -> bool {
+    let path = path.to_string_lossy();
+    match path.strip_prefix(r"\\?\") {
+        Some(path) => path.to_ascii_uppercase().starts_with(r"UNC\"),
+        None => path.starts_with(r"\\"),
+    }
+}
+
 /// Why something must not be deleted from the explorer. `wsl_files` are the distributions and where
 /// they are stored; `system` are folders in which nothing is deleted and `kept` those that are only
 /// protected themselves.
 pub fn why_keep(path: &Path, wsl_files: &[(String, PathBuf)], system: &[PathBuf], kept: &[PathBuf]) -> Option<String> {
-    let related = |other: &PathBuf| is_within(other, path) || is_within(path, other);
+    // The same place can have several names, for example through a link.
+    let real = |path: &Path| fs::canonicalize(path).unwrap_or(path.into());
+    let real_path = real(path);
+    let holds = |folder: &Path, real_folder: &Path, other: &Path| {
+        is_within(other, folder) || is_within(&real(other), real_folder)
+    };
+    let related = |other: &PathBuf| holds(path, &real_path, other) || holds(other, &real(other), path);
+    if [path, &real_path].into_iter().any(is_on_network) {
+        return Some("It is on the network or in a distribution, where there is no Recycle Bin.".into());
+    }
     if let Some((name, _)) = wsl_files.iter().find(|(_, file)| related(file)) {
         return Some(format!("The files of {name} are in it. Shrink it, or unregister it on the Installed page."));
     }
     if system.iter().any(related) {
         return Some("It belongs to Windows or to an installed program. Uninstall the program instead.".into());
     }
-    kept.iter().any(|kept| is_within(kept, path)).then(|| "Your own folders are in it. Choose something inside.".into())
+    kept.iter()
+        .any(|kept| holds(path, &real_path, kept))
+        .then(|| "Your own folders are in it. Choose something inside.".into())
 }
