@@ -80,6 +80,16 @@ for id; do
 done
 "#;
 
+/// $1 is the kind, $2 its ID or name. The containers come without their environment, which can hold passwords.
+const DETAILS: &str = r#"
+timeout 30 docker "$1" inspect --format '{{json .}}' "$2" || exit 1
+if [ "$1" = container ]; then exit; fi
+echo '--- containers ---'
+timeout 30 docker ps --all --quiet --no-trunc | xargs timeout 30 docker container inspect --format \
+    '{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},"State":{{json .State}},"Mounts":{{json .Mounts}},"Networks":{{json .NetworkSettings.Networks}},"Labels":{{json .Config.Labels}}}' 2>/dev/null
+exit 0
+"#;
+
 /// Windows limits the length of a command, and names can have 255 characters.
 const AT_ONCE: usize = 100;
 
@@ -142,7 +152,7 @@ pub struct Network {
 }
 
 /// What can be removed.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Thing {
     Container,
     Image,
@@ -150,6 +160,35 @@ pub enum Thing {
     Network,
     /// As a whole.
     BuildCache,
+}
+
+impl Thing {
+    fn command(self) -> &'static str {
+        match self {
+            Thing::Container => "container",
+            Thing::Image => "image",
+            Thing::Volume => "volume",
+            Thing::Network => "network",
+            Thing::BuildCache => "builder",
+        }
+    }
+}
+
+/// More about one thing.
+pub struct Details {
+    /// Titles and values, which can have several lines.
+    pub facts: Vec<(String, String)>,
+    /// The containers that use it, also stopped ones.
+    pub users: Vec<User>,
+}
+
+pub struct User {
+    pub id: String,
+    pub name: String,
+    /// Such as "running" or "exited".
+    pub state: String,
+    /// Where the container has it, and what it belongs to.
+    pub place: String,
 }
 
 #[derive(Default)]
@@ -208,8 +247,11 @@ impl Docker {
     /// Whether no container has it, not even a stopped one, and it is not one of Docker's own.
     pub fn is_unused(&self, network: &Network) -> bool {
         const OWN: [&str; 5] = ["bridge", "host", "none", "docker_gwbridge", "ingress"];
-        let has_it = |container: &Container| container.networks.split(',').any(|name| name == network.name);
-        network.scope == "local" && !OWN.contains(&network.name.as_str()) && !self.containers.iter().any(has_it)
+        network.scope == "local" && !OWN.contains(&network.name.as_str()) && !self.is_connected(network)
+    }
+
+    pub fn is_connected(&self, network: &Network) -> bool {
+        self.containers.iter().any(|container| container.networks.split(',').any(|name| name == network.name))
     }
 
     /// The use of all cores together, 0 to 100.
@@ -307,6 +349,20 @@ impl Wsl {
         Ok(output.split_terminator('\n').map(plain).collect())
     }
 
+    /// What there is to know about one thing, and which containers use it.
+    pub fn docker_details(&self, distro: &str, thing: Thing, id: &str) -> Result<Details, String> {
+        if !self.runs(distro)? {
+            return Err(format!("{distro} is stopped."));
+        }
+        let output = self.script(distro, &format!("{FIND}{DETAILS}"), &[thing.command(), id])?;
+        let value = objects(output.lines().take_while(|line| !line.starts_with("--- "))).next();
+        let value = value.ok_or("Docker gave an answer that DevPilot does not understand.")?;
+        let mut users: Vec<User> =
+            objects(section(&output, "containers")).filter_map(|container| user(&container, thing, id)).collect();
+        users.sort_by_key(|user| (user.state != "running", user.name.to_lowercase()));
+        Ok(Details { facts: facts(&value, thing), users })
+    }
+
     /// Removes what was chosen by ID or name, and nothing else. The build cache has no parts to choose.
     pub fn docker_remove(
         &self,
@@ -318,13 +374,7 @@ impl Wsl {
         if !self.runs(distro)? {
             return Err(format!("{distro} is stopped."));
         }
-        let kind = match thing {
-            Thing::Container => "container",
-            Thing::Image => "image",
-            Thing::Volume => "volume",
-            Thing::Network => "network",
-            Thing::BuildCache => "builder",
-        };
+        let kind = thing.command();
         let script = format!("{FIND}{REMOVE}");
         if thing == Thing::BuildCache {
             return self.long_script(distro, true, &script, &[kind], &|_| {}).map(|_| Removed::default());
@@ -420,6 +470,156 @@ fn image(value: &Value) -> Image {
         size: size(value, "Size"),
         containers: text(value, "Containers").parse().ok(),
         created: text(value, "CreatedSince"),
+    }
+}
+
+/// A container, if it uses the thing.
+fn user(container: &Value, thing: Thing, id: &str) -> Option<User> {
+    let place = match thing {
+        Thing::Image => (container["Image"] == id).then(String::new)?,
+        Thing::Volume => {
+            let mounts = container["Mounts"].as_array()?.iter().filter(|mount| mount["Name"] == id);
+            let places: Vec<String> = mounts.map(mounted).collect();
+            (!places.is_empty()).then(|| places.join(", "))?
+        }
+        Thing::Network => container["Networks"].get(id).map(|network| text(network, "IPAddress"))?,
+        Thing::Container | Thing::BuildCache => return None,
+    };
+    let service = match (label(container, "service"), label(container, "project")) {
+        (_, project) if project.is_empty() => String::new(),
+        (service, project) if service.is_empty() => format!("project {project}"),
+        (service, project) => format!("service {service} of project {project}"),
+    };
+    Some(User {
+        id: text(container, "Id"),
+        name: text(container, "Name").trim_start_matches('/').into(),
+        state: text(&container["State"], "Status"),
+        place: joined([place, service], ", "),
+    })
+}
+
+fn facts(value: &Value, thing: Thing) -> Vec<(String, String)> {
+    let mut facts = Vec::new();
+    let mut add = |title: &str, value: String| {
+        if !value.is_empty() {
+            facts.push((title.to_string(), value));
+        }
+    };
+    match thing {
+        Thing::Container => {
+            let (state, config) = (&value["State"], &value["Config"]);
+            let mut now = text(state, "Status");
+            if now == "exited" || state["ExitCode"].as_i64().is_some_and(|code| code != 0) {
+                now += &format!(", exit code {}", state["ExitCode"]);
+            }
+            if state["OOMKilled"] == true {
+                now += ", as it ran out of memory";
+            }
+            add("State", joined([now, text(state, "Error")], ": "));
+            add("Health", text(&state["Health"], "Status"));
+            let service = label(config, "service");
+            let service = if service.is_empty() { service } else { format!("service {service}") };
+            let folder = label(config, "project.working_dir");
+            let folder = if folder.is_empty() { folder } else { format!("in {folder}") };
+            add("Project", joined([label(config, "project"), service, folder], ", "));
+            add("Image", text(config, "Image"));
+            add("Command", joined([text(value, "Path"), words(&value["Args"])], " "));
+            let mounts = |is_volume: bool| {
+                let all = value["Mounts"].as_array().into_iter().flatten();
+                let some = all.filter(|mount| (mount["Type"] == "volume") == is_volume);
+                let source = |mount: &Value| text(mount, if is_volume { "Name" } else { "Source" });
+                joined(some.map(|mount| joined([source(mount), mounted(mount)], " ")), "\n")
+            };
+            add("Volumes", mounts(true));
+            add("Folders", mounts(false));
+            let networks = value["NetworkSettings"]["Networks"].as_object().into_iter().flatten();
+            add(
+                "Networks",
+                joined(networks.map(|(name, network)| joined([name.clone(), text(network, "IPAddress")], ", ")), "\n"),
+            );
+            let ports = value["NetworkSettings"]["Ports"].as_object().into_iter().flatten();
+            let ports = ports.flat_map(|(port, hosts)| match hosts.as_array() {
+                Some(hosts) => hosts
+                    .iter()
+                    .map(|host| format!("{} to {port}", joined([text(host, "HostIp"), text(host, "HostPort")], ":")))
+                    .collect(),
+                None => vec![format!("{port}, only inside Docker")],
+            });
+            add("Ports", joined(ports, "\n"));
+            add("Restarts", text(&value["HostConfig"]["RestartPolicy"], "Name"));
+            add("Created", time(value, "Created"));
+            add("Started", time(state, "StartedAt"));
+            add("Ended", time(state, "FinishedAt"));
+            add("ID", text(value, "Id"));
+        }
+        Thing::Image => {
+            let config = &value["Config"];
+            add("Names", list(&value["RepoTags"], "\n"));
+            add("Command", joined([words(&config["Entrypoint"]), words(&config["Cmd"])], " "));
+            let ports = config["ExposedPorts"].as_object().into_iter().flatten();
+            add("Ports", joined(ports.map(|(port, _)| port.clone()), ", "));
+            add("System", joined([text(value, "Os"), text(value, "Architecture")], "/"));
+            add("Created", time(value, "Created"));
+            add("ID", text(value, "Id"));
+        }
+        Thing::Volume => {
+            add("Project", label(value, "project"));
+            add("Folder", text(value, "Mountpoint"));
+            add("Driver", text(value, "Driver"));
+            add("Created", time(value, "CreatedAt"));
+        }
+        Thing::Network => {
+            add("Project", label(value, "project"));
+            add("Driver", text(value, "Driver"));
+            let ranges = value["IPAM"]["Config"].as_array().into_iter().flatten().map(|range| {
+                let gateway = text(range, "Gateway");
+                let gateway = if gateway.is_empty() { gateway } else { format!("gateway {gateway}") };
+                joined([text(range, "Subnet"), gateway], ", ")
+            });
+            add("Addresses", joined(ranges, "\n"));
+            add("Internet", if value["Internal"] == true { "No, it is internal".into() } else { String::new() });
+            add("Created", time(value, "Created"));
+            add("ID", text(value, "Id"));
+        }
+        Thing::BuildCache => {}
+    }
+    facts
+}
+
+/// Where a volume or folder is inside a container.
+fn mounted(mount: &Value) -> String {
+    let place = format!("at {}", text(mount, "Destination"));
+    if mount["RW"] == false { place + ", read only" } else { place }
+}
+
+/// What Docker Compose noted about a thing.
+fn label(value: &Value, name: &str) -> String {
+    text(&value["Labels"], &format!("com.docker.compose.{name}"))
+}
+
+fn words(value: &Value) -> String {
+    list(value, " ")
+}
+
+fn list(value: &Value, between: &str) -> String {
+    let texts = value.as_array().into_iter().flatten();
+    joined(texts.map(|text| text.as_str().unwrap_or_default().to_string()), between)
+}
+
+/// Those that are not empty.
+fn joined(parts: impl IntoIterator<Item = String>, between: &str) -> String {
+    parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(between)
+}
+
+/// "2026-12-29T11:44:07.6Z" to the minute. Docker writes the year 1 for never.
+fn time(value: &Value, name: &str) -> String {
+    let time = text(value, name);
+    match (time.get(..10), time.get(11..16)) {
+        (Some(day), Some(minute)) if !time.starts_with("0001-") => {
+            let zone = if time.ends_with('Z') { " UTC" } else { "" };
+            format!("{day} {minute}{zone}")
+        }
+        _ => String::new(),
     }
 }
 

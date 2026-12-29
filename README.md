@@ -45,7 +45,7 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 | **Remote Access** | Follow three steps: an SSH server, access from your network, Tailscale |
 | **Dev Tools** | Choose Windows or a distribution at the top, then install, update or remove tools |
 | **SSH**, **SSH Keys** | Manage the hosts in your SSH config, your key pairs and ssh-agent |
-| **Docker** | See the containers of a distribution with their live CPU, memory, network and ports, read their logs, see what images and volumes take, and remove stopped containers and unused images, volumes, networks and build cache |
+| **Docker** | See the containers of a distribution with their live CPU, memory, network and ports, read their logs, see what images and volumes take, and filter the lists, click a row to see its details and which containers use it, and remove stopped containers and unused images, volumes, networks and build cache, one or several at a time |
 | **Settings** | Choose how DevPilot starts, minimizes, closes, looks and updates |
 
 ### Keyboard shortcuts
@@ -131,7 +131,7 @@ src/
   wsl/                       Everything that talks to wsl.exe: distributions, settings, mounts, usage, storage, findings, the catalog
   cleanup/                   Caches and old files that can be deleted, in a distribution and in Windows
   explore/                   What fills a drive, a folder or a distribution
-  docker.rs                  What Docker does in a distribution: containers, logs, sizes, and removing what is unused
+  docker.rs                  What Docker does in a distribution: containers, logs, sizes, details, and removing what is unused
   tools/                     Developer tools: the list, winget, and package managers in Linux
   ssh/                       The SSH config and keys
   remote/                    Remote access: the SSH server and Tailscale in Linux, the network of Windows
