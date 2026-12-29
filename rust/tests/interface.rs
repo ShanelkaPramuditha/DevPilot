@@ -37,9 +37,10 @@ fn sized_app(
     (harness, calls)
 }
 
-/// Runs the interface until something is true, as answers arrive from worker threads.
+/// Runs the interface until something is true, as answers arrive from worker threads. On Windows some
+/// come from the real winget and PowerShell, which can take a while to start.
 fn wait(harness: &mut Harness, what: &str, condition: impl Fn(&Harness) -> bool) {
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(90);
     while !condition(harness) {
         assert!(Instant::now() < end, "timed out waiting for: {what}");
         thread::sleep(Duration::from_millis(5));
@@ -236,11 +237,15 @@ fn a_tool_is_installed_in_a_distribution() {
     });
     wait_for(&mut harness, "Ubuntu, running");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
-    wait_for(&mut harness, "The installed tools could not be read");
+    // What winget finds, if there is one, depends on the PC.
+    wait(&mut harness, "the end of the check", |h| {
+        h.query_by_value("Windows (winget)").is_some() && h.query_by_label("Checking installed tools...").is_none()
+    });
     harness.get_by_value("Windows (winget)").click();
     wait_for(&mut harness, "Debian");
     harness.get_by_label("Ubuntu").click();
 
+    wait_for(&mut harness, "Ubuntu 26.04 LTS");
     wait_for(&mut harness, "Git, installed");
     harness.get_by_label("Install GitHub CLI").click();
     wait_for(&mut harness, "GitHub CLI was installed on Ubuntu.");
