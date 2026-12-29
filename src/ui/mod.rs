@@ -7,6 +7,7 @@ mod background;
 mod cleanup;
 mod console;
 mod copies;
+mod explore;
 mod icons;
 mod installed;
 mod keys;

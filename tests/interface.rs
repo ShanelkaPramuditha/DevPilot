@@ -737,3 +737,53 @@ fn cleaning_up_asks_first_and_then_shrinks() {
     assert!(cleaned < calls.iter().position(|call| call == "--terminate Ubuntu").unwrap());
     assert!(!calls.iter().any(|call| call.contains("clean docker")));
 }
+
+/// The explorer with the result of a scanned folder: videos/film.mp4 has 4 MB, backup.zip 2 MB.
+fn explorer(name: &str) -> (Harness<'static>, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("devpilot-ui-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("videos")).unwrap();
+    std::fs::write(root.join("videos/film.mp4"), vec![7; 4 << 20]).unwrap();
+    std::fs::write(root.join("backup.zip"), vec![7; 2 << 20]).unwrap();
+
+    let (mut harness, _) = app(|_, _| ok(LIST));
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.run_steps(3);
+    harness.get_by_label("Explore").click();
+    harness.run_steps(3);
+    harness.get_by_role(TextInput).focus();
+    harness.run_steps(2);
+    harness.get_by_role(TextInput).type_text(&root.to_string_lossy());
+    harness.run_steps(2);
+    harness.get_by_label("Scan the folder").click();
+    wait_for(&mut harness, "videos, folder, 4 MB");
+    (harness, root)
+}
+
+#[test]
+fn the_explorer_shows_what_fills_a_folder() {
+    let (mut harness, root) = explorer("explore");
+    assert!(harness.query_by_label("backup.zip, 2 MB").is_some());
+    harness.get_by_label("videos, folder, 4 MB").click();
+    harness.run_steps(2);
+    harness.get_by_label("Open the selected folder").click();
+    wait_for(&mut harness, "film.mp4, 4 MB");
+    assert!(harness.query_by_label("backup.zip, 2 MB").is_none());
+    harness.get_by_label("Largest Files").click();
+    wait_for(&mut harness, "backup.zip, 2 MB, in ");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn deleting_from_the_explorer_asks_first() {
+    let (mut harness, root) = explorer("delete");
+    assert!(harness.get_by_label("Delete...").accesskit_node().is_disabled());
+    harness.get_by_label("backup.zip, 2 MB").click();
+    harness.run_steps(2);
+    harness.get_by_label("Delete...").click();
+    wait_for(&mut harness, "Delete backup.zip (2 MB)?");
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(3);
+    assert!(root.join("backup.zip").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}

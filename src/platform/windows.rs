@@ -16,7 +16,7 @@ use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
     FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_SPARSE_FILE, GetCompressedFileSizeW, GetDiskFreeSpaceExW,
-    INVALID_FILE_SIZE,
+    GetDriveTypeW, GetLogicalDrives, INVALID_FILE_SIZE,
 };
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -25,14 +25,16 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
 use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
+use windows_sys::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
 use windows_sys::Win32::UI::Shell::{
-    FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
-    SHELLEXECUTEINFOW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW, SHFILEOPSTRUCTW,
-    SHFileOperationW, SHQUERYRBINFO, SHQueryRecycleBinW, ShellExecuteExW, ShellExecuteW,
+    FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, SEE_MASK_NOASYNC,
+    SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
+    SHEmptyRecycleBinW, SHFILEOPSTRUCTW, SHFileOperationW, SHQUERYRBINFO, SHQueryRecycleBinW, ShellExecuteExW,
+    ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_HIDE, SW_SHOWNORMAL};
 
-use super::{Child, Command, InstallKind, NOT_ALLOWED, Pick, STARTED_BY_WINDOWS, Storage, windows_folder};
+use super::{Child, Command, Drive, InstallKind, NOT_ALLOWED, Pick, STARTED_BY_WINDOWS, Storage, windows_folder};
 
 /// What GetTimeZoneInformation returns.
 const TIME_ZONE_ID_STANDARD: u32 = 1;
@@ -215,6 +217,24 @@ pub fn drive_space(folder: &str) -> Option<(String, u64)> {
     (ok != 0).then(|| (drive.to_string(), free))
 }
 
+/// The drives of this PC, without those on the network.
+pub fn drives() -> Vec<Drive> {
+    // SAFETY: this call takes nothing.
+    let letters = unsafe { GetLogicalDrives() };
+    let drive = |index: u8| {
+        let root = format!("{}:\\", char::from(b'A' + index));
+        let path = wide(&root);
+        let (mut free, mut total) = (0, 0);
+        // SAFETY: the path ends with a zero, and the numbers outlive the call; the last one is optional.
+        let is_ready = unsafe {
+            matches!(GetDriveTypeW(path.as_ptr()), DRIVE_FIXED | DRIVE_REMOVABLE)
+                && GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, null_mut()) != 0
+        };
+        is_ready.then_some(Drive { root, total, free })
+    };
+    (0..26).filter(|index| letters & (1 << index) != 0).filter_map(drive).collect()
+}
+
 /// Administrators can point WSL at another catalog.
 pub fn catalog_url() -> Option<String> {
     LOCAL_MACHINE.open(LXSS).ok()?.get_string("DistributionListUrl").ok().filter(|url| url.starts_with("http"))
@@ -287,7 +307,7 @@ pub fn show_file(file: &Path) -> Result<(), String> {
     command.spawn().map(drop).map_err(|error| error.to_string())
 }
 
-/// Moves a file to the Recycle Bin.
+/// Moves a file or folder to the Recycle Bin. Windows asks when it is too large for that.
 pub fn recycle(file: &Path) -> Result<(), String> {
     // A list of paths: each ends with a zero, and so does the list.
     let mut paths = wide(file);
@@ -295,7 +315,7 @@ pub fn recycle(file: &Path) -> Result<(), String> {
     let mut operation = SHFILEOPSTRUCTW {
         wFunc: FO_DELETE,
         pFrom: paths.as_ptr(),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as u16,
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING) as u16,
         ..Default::default()
     };
     // SAFETY: `paths` ends with two zeros and outlives the call.

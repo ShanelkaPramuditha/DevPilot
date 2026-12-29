@@ -7,7 +7,7 @@ use eframe::egui::{
 
 use super::{icons, theme};
 
-const ROW_HEIGHT: f32 = 38.0;
+pub const ROW_HEIGHT: f32 = 38.0;
 const RADIUS: f32 = 8.0;
 const CARD_RADIUS: f32 = 12.0;
 

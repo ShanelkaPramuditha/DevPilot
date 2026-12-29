@@ -35,6 +35,20 @@ pub struct Storage {
     pub sparse: bool,
 }
 
+/// A drive with a letter, and its size and free space.
+pub struct Drive {
+    /// Such as "C:\\".
+    pub root: String,
+    pub total: u64,
+    pub free: u64,
+}
+
+/// Folders of Windows and of installed programs.
+pub fn system_folders() -> Vec<PathBuf> {
+    let variables = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"];
+    variables.iter().filter_map(std::env::var_os).map(PathBuf::from).filter(|folder| folder.is_absolute()).collect()
+}
+
 /// A window of the operating system in which the user chooses a file or folder.
 pub enum Pick {
     Folder,

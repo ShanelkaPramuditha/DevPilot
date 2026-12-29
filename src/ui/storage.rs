@@ -3,6 +3,7 @@
 use eframe::egui::{self, ScrollArea, Ui};
 
 use super::actions::Action;
+use super::explore::Explorer;
 use super::widgets::{self, Badge, Item};
 use super::{App, Message, icons, theme};
 use crate::core::format;
@@ -14,6 +15,9 @@ pub struct StoragePage {
     disks: Option<Result<Disks, String>>,
     /// Counts the measurements, so that an old one that took longer does not replace a new one.
     measurement: u64,
+    /// Whether the explorer is open instead of the clean up part.
+    exploring: bool,
+    pub(super) explorer: Explorer,
 }
 
 impl App {
@@ -31,6 +35,21 @@ impl App {
     }
 
     pub(super) fn storage_page(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            for (exploring, title) in [(false, "Overview"), (true, "Explore")] {
+                if ui.selectable_label(self.storage.exploring == exploring, title).clicked() {
+                    self.storage.exploring = exploring;
+                    if exploring {
+                        self.load_drives(ui.ctx());
+                    }
+                }
+            }
+        });
+        ui.add_space(6.0);
+        if self.storage.exploring {
+            return self.explore_page(ui);
+        }
+
         let disks = match &self.storage.disks {
             Some(Ok(disks)) => disks,
             Some(Err(error)) => return widgets::placeholder(ui, icons::WARNING, "The disks could not be read", error),

@@ -2,6 +2,7 @@
 
 pub mod cleanup;
 pub mod core;
+pub mod explore;
 pub mod http;
 pub mod platform;
 pub mod preferences;

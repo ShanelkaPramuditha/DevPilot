@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{Child, Command, InstallKind, Pick, Storage, TrayEvent};
+use super::{Child, Command, Drive, InstallKind, Pick, Storage, TrayEvent};
 use crate::wsl::Wsl;
 
 const ONLY_WINDOWS: &str = "This only works on Windows.";
@@ -63,6 +63,10 @@ pub fn open_folder(_: &str) -> Result<Child, String> {
 
 pub fn drive_space(_: &str) -> Option<(String, u64)> {
     None
+}
+
+pub fn drives() -> Vec<Drive> {
+    Vec::new()
 }
 
 pub fn catalog_url() -> Option<String> {
