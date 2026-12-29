@@ -802,7 +802,9 @@ impl App {
         let modal = widgets::dialog(ctx, egui::Id::unique("question")).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.label(RichText::new(&question.title).font(theme::semibold(18.0)));
-            ui.label(&question.text);
+            // The buttons stay in view in a low window.
+            let height = (ctx.content_rect().height() - 200.0).max(120.0);
+            egui::ScrollArea::vertical().max_height(height).show(ui, |ui| ui.label(&question.text));
             ui.add_space(8.0);
             widgets::right_aligned(ui, |ui| {
                 if ui.button("Cancel").clicked() {

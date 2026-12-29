@@ -6,35 +6,60 @@ use std::path::{Component, Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use super::{Cleaned, Found, Kind, WORTH_SHOWING};
+use super::{Cleaned, DOWNLOADS, Found, Kind, WORTH_SHOWING};
 use crate::explore::is_within;
 use crate::platform;
 
 /// Younger temporary files may still be needed, for example by a setup that waits for a restart.
 const OLD: Duration = Duration::from_secs(24 * 3600);
 
-const TEMPORARY: &str = "temporary";
-const RECYCLE_BIN: &str = "recycle-bin";
+pub const TEMPORARY: &str = "temporary";
+pub const RECYCLE_BIN: &str = "recycle-bin";
 
 static KINDS: &[Kind] = &[
-    Kind { id: TEMPORARY, title: "Temporary files", detail: "Older than a day", safe: true },
-    Kind { id: "crashes", title: "Crash dumps", detail: "Left by programs that crashed", safe: true },
-    Kind { id: "npm", title: "npm cache", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "yarn", title: "Yarn cache", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "pip", title: "pip cache", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "uv", title: "uv cache", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "cargo", title: "Cargo packages", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "go-build", title: "Go build cache", detail: "The next builds take longer", safe: true },
-    Kind { id: "go-modules", title: "Go modules", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "gradle", title: "Gradle caches", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "nuget", title: "NuGet packages", detail: "Downloaded again if needed", safe: true },
+    Kind {
+        id: TEMPORARY,
+        title: "Temporary files",
+        detail: "Older than a day",
+        about: "Programs leave these behind. If one crashed, a copy of your unsaved work can be among them, so look through the largest ones first. Files in use and those of the last day are kept.",
+        safe: false,
+    },
+    Kind {
+        id: "crashes",
+        title: "Crash dumps",
+        detail: "Left by programs that crashed",
+        about: "Copies of the memory of programs at the moment they crashed. Only needed to find out why, for example for the maker of the program.",
+        safe: true,
+    },
+    Kind { id: "npm", title: "npm cache", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "yarn", title: "Yarn cache", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "pip", title: "pip cache", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "uv", title: "uv cache", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "cargo", title: "Cargo packages", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind {
+        id: "go-build",
+        title: "Go build cache",
+        detail: "The next builds take longer",
+        about: "Go makes these again. Your code and your programs are not in here.",
+        safe: true,
+    },
+    Kind { id: "go-modules", title: "Go modules", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "gradle", title: "Gradle caches", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "nuget", title: "NuGet packages", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
     Kind {
         id: "huggingface",
         title: "Hugging Face models",
         detail: "Large downloads that programs may still use",
+        about: "Programs that use these models and datasets have to download them again, which can take hours. One that is no longer offered, or that you put there yourself, is gone for good. Your login is kept.",
         safe: false,
     },
-    Kind { id: RECYCLE_BIN, title: "Recycle Bin", detail: "Files you deleted, on all drives", safe: false },
+    Kind {
+        id: RECYCLE_BIN,
+        title: "Recycle Bin",
+        detail: "Files you deleted, on all drives",
+        about: "Files you deleted cannot be restored after this. Open it to see what is in there and to bring back what you still need.",
+        safe: false,
+    },
 ];
 
 /// The folders of the user that hold caches.
@@ -95,11 +120,23 @@ pub fn find(folders: &Folders) -> Vec<Found> {
     let mut found: Vec<Found> = thread::scope(|scope| {
         let measure = |kind: &'static Kind| {
             scope.spawn(move || {
-                let bytes = match kind.id {
-                    RECYCLE_BIN => platform::recycle_bin_size().unwrap_or(0),
-                    id => folders.of(id).iter().map(|folder| measure(folder, oldest(id))).sum(),
-                };
-                Found { kind, bytes }
+                let mut found = Found::new(kind);
+                if kind.id == RECYCLE_BIN {
+                    found.bytes = platform::recycle_bin_size().unwrap_or(0);
+                    return found;
+                }
+                let before = oldest(kind.id);
+                for folder in folders.of(kind.id) {
+                    for entry in entries(&folder) {
+                        let path = entry.0.path().to_string_lossy().into_owned();
+                        let size = size(entry, before);
+                        found.bytes += size;
+                        found.largest.push((path, size));
+                    }
+                    found.folders.push(folder.to_string_lossy().into_owned());
+                }
+                found.sort();
+                found
             })
         };
         let tasks: Vec<_> = KINDS.iter().map(measure).collect();
@@ -149,13 +186,13 @@ fn is_old(file: &fs::Metadata, before: Option<SystemTime>) -> bool {
     before.is_none_or(|before| times.into_iter().flatten().all(|time| time < before))
 }
 
-fn measure(folder: &Path, before: Option<SystemTime>) -> u64 {
-    let size = |(entry, metadata): (DirEntry, fs::Metadata)| match metadata.is_dir() {
-        true => measure(&entry.path(), before),
+/// What is deleted of a file or folder.
+fn size((entry, metadata): (DirEntry, fs::Metadata), before: Option<SystemTime>) -> u64 {
+    match metadata.is_dir() {
+        true => entries(&entry.path()).map(|entry| size(entry, before)).sum(),
         false if is_old(&metadata, before) => platform::space_of(&entry.path(), &metadata),
         false => 0,
-    };
-    entries(folder).map(size).sum()
+    }
 }
 
 fn empty(folder: &Path, before: Option<SystemTime>, cleaned: &mut Cleaned) {
