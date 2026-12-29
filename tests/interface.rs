@@ -1068,7 +1068,7 @@ const DOCKER: &str = r#"--- info ---
 {"Driver":"bridge","ID":"05b2","Name":"bridge","Scope":"local"}
 "#;
 const DOCKER_SIZES: &str = r#"{"Active":"1","Reclaimable":"0B (0%)","Size":"5GB","TotalCount":"2","Type":"Local Volumes"}
-{"Images":[{"Containers":"1","CreatedSince":"2 weeks ago","Repository":"nginx","Size":"190MB","Tag":"1.29"}],"Volumes":[{"Driver":"local","Links":"1","Name":"pgdata","Size":"5GB"}]}
+{"Images":[{"Containers":"1","CreatedSince":"2 weeks ago","ID":"sha256:85","Repository":"nginx","Size":"190MB","Tag":"1.29"}],"Volumes":[{"Driver":"local","Links":"0","Name":"olddata","Size":"2GB"},{"Driver":"local","Links":"1","Name":"pgdata","Size":"5GB"}]}
 "#;
 
 fn docker_answer(args: &[&str], stdin: &str) -> devpilot::wsl::Output {
@@ -1113,17 +1113,49 @@ fn a_stopped_distribution_is_only_asked_about_docker_after_a_click() {
 }
 
 #[test]
-fn docker_desktop_is_not_offered_for_cleaning_up() {
-    for (system, offered) in [("Ubuntu 24.04.5 LTS", true), ("Docker Desktop", false)] {
-        let (mut harness, _) = app(move |args, stdin| match stdin.contains("docker stats") {
-            true => ok(&DOCKER.replace("Ubuntu 24.04.5 LTS", system)),
-            false => docker_answer(args, stdin),
-        });
-        wait_for(&mut harness, "Ubuntu, running");
-        harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
-        wait_for(&mut harness, "pgdata, 4.7 GB, web");
-        assert_eq!(harness.query_by_label("Clean Up...").is_some(), offered, "{system}");
-    }
+fn unused_volumes_are_only_removed_when_chosen() {
+    let (mut harness, calls) = sized_app(vec2(1100.0, 1400.0), |args, stdin| match args {
+        _ if stdin.contains("docker \"$kind\" rm") => ok("now olddata\nremoved olddata\n"),
+        _ => docker_answer(args, stdin),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "olddata, 1.9 GB, No container");
+    assert!(harness.query_by_label("Remove pgdata").is_none());
+
+    // Volumes hold data, so none of them is chosen beforehand.
+    harness.get_by_label("Remove Unused Volumes...").click();
+    wait_for(&mut harness, "Remove unused volumes from Ubuntu");
+    assert!(harness.get_by_label("Remove").accesskit_node().is_disabled());
+    harness.get_by_role_and_label(CheckBox, "olddata").click();
+    harness.run_steps(3);
+    harness.get_by_label("Remove").click();
+    wait(&mut harness, "the command", |_| {
+        called(&calls, "--distribution Ubuntu --user root --exec sh -s -- volume olddata")
+    });
+    wait_for(&mut harness, "Removed 1 volume from Ubuntu.");
+}
+
+#[test]
+fn a_stopped_container_has_its_own_button_to_remove_it() {
+    let (mut harness, calls) = app(|args, stdin| match args {
+        _ if stdin.contains("docker \"$kind\" rm") => ok("now 3f6781ef\nfailed 3f6781ef It is in use\n"),
+        _ => docker_answer(args, stdin),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "job, Exited (3) 2 hours ago");
+    assert!(harness.query_by_label("Remove web").is_none());
+
+    harness.get_by_label("Remove job").click();
+    wait_for(&mut harness, "Remove job from Ubuntu?");
+    assert!(!calls.lock().unwrap().iter().any(|call| call.contains("-- container")));
+    harness.get_by_label("Remove").click();
+    wait(&mut harness, "the command", |_| {
+        called(&calls, "--distribution Ubuntu --user root --exec sh -s -- container 3f6781ef")
+    });
+    // Its name says more than its ID.
+    wait_for(&mut harness, "job: It is in use");
 }
 
 #[test]

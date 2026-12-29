@@ -1,24 +1,28 @@
-//! The Docker page: containers with their live figures and logs, and what images and volumes take.
+//! The Docker page: containers with their live figures and logs, what images and volumes take, and
+//! removing what nothing uses.
 
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText, ScrollArea, Ui};
 
 use super::actions::Action;
+use super::cleanup::warning;
 use super::usage::{INTERVALS, tile};
 use super::{App, Dialog, Installed, Message, Page, icons, theme, widgets};
 use crate::core::format;
-use crate::docker::{Container, Docker, Image, Kind, Network, Sizes, State, Volume};
+use crate::core::progress::Progress;
+use crate::docker::{Container, Docker, Image, Kind, Network, Sizes, State, Thing, Volume};
+use crate::wsl::Wsl;
 
 /// How often open logs are read again.
 const LOG_INTERVAL: Duration = Duration::from_secs(3);
 
 const CONTAINERS: [(&str, f32); 7] =
-    [("Container", 2.0), ("Status", 2.0), ("Image", 1.8), ("CPU", 0.8), ("Memory", 0.9), ("Ports", 1.8), ("Logs", 0.9)];
+    [("Container", 2.0), ("Status", 2.0), ("Image", 1.8), ("CPU", 0.8), ("Memory", 0.9), ("Ports", 1.5), ("", 1.45)];
 const KINDS: [(&str, f32); 5] = [("Data", 1.6), ("Number", 0.8), ("In use", 0.8), ("Size", 1.0), ("Can be freed", 1.0)];
-const IMAGES: [(&str, f32); 4] = [("Image", 3.0), ("Size", 1.0), ("Created", 1.4), ("Containers", 1.0)];
-const VOLUMES: [(&str, f32); 4] = [("Volume", 3.0), ("Size", 1.0), ("Used by", 2.0), ("Driver", 0.8)];
-const NETWORKS: [(&str, f32); 3] = [("Network", 3.0), ("Driver", 1.0), ("Scope", 1.0)];
+const IMAGES: [(&str, f32); 5] = [("Image", 3.0), ("Size", 1.0), ("Created", 1.4), ("Containers", 1.0), ("", 0.6)];
+const VOLUMES: [(&str, f32); 5] = [("Volume", 3.0), ("Size", 1.0), ("Used by", 2.0), ("Driver", 0.8), ("", 0.6)];
+const NETWORKS: [(&str, f32); 4] = [("Network", 3.0), ("Driver", 1.0), ("Scope", 1.0), ("", 0.6)];
 
 #[derive(Default)]
 pub struct DockerPage {
@@ -138,6 +142,8 @@ impl App {
 
         let mut request = None;
         let mut logs = None;
+        let mut remove = None;
+        let idle = self.busy.is_none();
         match &self.docker.state {
             None => widgets::placeholder(ui, "", "Asking Docker...", self.busy.as_deref().unwrap_or("")),
             Some(Err(error)) => widgets::placeholder(ui, icons::WARNING, "Docker could not be read", error),
@@ -146,7 +152,7 @@ impl App {
                 widgets::placeholder(ui, icons::CONTAINER, &format!("{distro} is stopped"), text);
                 ui.vertical_centered(|ui| {
                     let text = format!("Start {distro}");
-                    if widgets::primary_button(ui, icons::PLAY, &text, "", self.busy.is_none()).clicked() {
+                    if widgets::primary_button(ui, icons::PLAY, &text, "", idle).clicked() {
                         request = Some(Action::Start(distro.clone()));
                     }
                 });
@@ -163,7 +169,7 @@ impl App {
             Some(Ok(State::Ready(docker))) => {
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     figures(ui, docker, self.docker.sizes.as_ref());
-                    containers(ui, docker, &mut logs);
+                    containers(ui, docker, idle, &mut logs, &mut remove);
                     match &self.docker.sizes {
                         None => widgets::card(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -175,15 +181,12 @@ impl App {
                             ui.label(format!("The sizes could not be read: {error}"));
                         }),
                         Some(Ok(sizes)) => {
-                            let idle = self.busy.is_none();
-                            if data(ui, &sizes.kinds, !docker.is_desktop(), idle) {
-                                request = Some(Action::CleanUp(distro.clone()));
-                            }
-                            images(ui, &sizes.images);
-                            volumes(ui, &sizes.volumes, docker);
+                            data(ui, &sizes.kinds, idle, &mut remove);
+                            images(ui, &sizes.images, idle, &mut remove);
+                            volumes(ui, &sizes.volumes, docker, idle, &mut remove);
                         }
                     }
-                    networks(ui, &docker.networks);
+                    networks(ui, docker, idle, &mut remove);
                     ui.weak(format!("Docker {} · {}", docker.version, docker.system));
                 });
             }
@@ -201,6 +204,14 @@ impl App {
         }
         if let Some(action) = request {
             self.request(&ctx, action);
+        }
+        match remove {
+            Some(Remove { items, bulk: true, thing }) => {
+                self.dialog = Some(Dialog::Remove(RemoveDialog { distro, thing, items }));
+                return;
+            }
+            Some(remove) => return self.ask_to_remove(distro, remove),
+            None => {}
         }
         if let Some((id, name)) = logs {
             self.dialog = Some(Dialog::Logs(LogsDialog { distro, id, name, lines: None, reading: false, due: None }));
@@ -245,9 +256,17 @@ fn measured(bytes: Option<u64>) -> String {
 }
 
 /// `logs` takes the container whose logs the user wants to read.
-fn containers(ui: &mut Ui, docker: &Docker, logs: &mut Option<(String, String)>) {
+fn containers(
+    ui: &mut Ui,
+    docker: &Docker,
+    idle: bool,
+    logs: &mut Option<(String, String)>,
+    remove: &mut Option<Remove>,
+) {
+    let item = |container: &Container| Item::new(&container.id, &container.name, &container.status);
     widgets::card(ui, |ui| {
-        ui.strong("Containers");
+        let ended = docker.containers.iter().filter(|container| container.has_ended()).map(item);
+        title(ui, "Containers", "Remove Stopped Containers...", Thing::Container, ended, idle, remove);
         if docker.containers.is_empty() {
             ui.weak("There are no containers.");
             return;
@@ -272,6 +291,9 @@ fn containers(ui: &mut Ui, docker: &Docker, logs: &mut Option<(String, String)>)
                 _ => {
                     let name = format!("Logs of {}", container.name);
                     open = widgets::icon_button(ui, icons::LOGS, "", &name, true).clicked();
+                    if container.has_ended() {
+                        remove_button(ui, Thing::Container, item(container), idle, remove);
+                    }
                 }
             });
             if row.on_hover_text(details(container)).clicked() || open {
@@ -303,19 +325,17 @@ fn details(container: &Container) -> String {
     lines.join("\n")
 }
 
-/// Returns true when the user wants to clean up.
-fn data(ui: &mut Ui, kinds: &[Kind], can_clean: bool, idle: bool) -> bool {
+fn data(ui: &mut Ui, kinds: &[Kind], idle: bool, remove: &mut Option<Remove>) {
     widgets::card(ui, |ui| {
-        let clean_up = ui.horizontal(|ui| {
+        ui.horizontal(|ui| {
             ui.strong("What Docker keeps on the disk");
             widgets::right_aligned(ui, |ui| {
-                if !can_clean {
-                    return false;
+                let has_cache = kinds.iter().any(|kind| kind.name == "Build cache" && kind.reclaimable > 0);
+                if has_cache && widgets::icon_button(ui, icons::BROOM, "Delete Build Cache...", "", idle).clicked() {
+                    let items = vec![Item::new("", "the build cache", "")];
+                    *remove = Some(Remove { thing: Thing::BuildCache, items, bulk: false });
                 }
-                let hint = "Can delete unused images and the build cache. Volumes and containers are kept.";
-                widgets::icon_button(ui, icons::BROOM, "Clean Up...", "", idle).on_hover_text(hint).clicked()
-            })
-            .inner
+            });
         });
         widgets::table_header(ui, &KINDS);
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -328,13 +348,18 @@ fn data(ui: &mut Ui, kinds: &[Kind], can_clean: bool, idle: bool) -> bool {
                 _ => widgets::text(ui, measured(Some(kind.reclaimable))),
             });
         }
-        clean_up.inner
-    })
+    });
 }
 
-fn images(ui: &mut Ui, images: &[Image]) {
+fn images(ui: &mut Ui, images: &[Image], idle: bool, remove: &mut Option<Remove>) {
+    let is_unused = |image: &&Image| image.containers == Some(0);
+    let item = |image: &Image| {
+        let detail = format!("{}, {}", format::size(image.size), image.created);
+        Item::new(&image.id, &image.name, &detail)
+    };
     widgets::card(ui, |ui| {
-        ui.strong("Images");
+        let unused = images.iter().filter(is_unused).map(item);
+        title(ui, "Images", "Remove Unused Images...", Thing::Image, unused, idle, remove);
         if images.is_empty() {
             ui.weak("There are no images.");
             return;
@@ -346,7 +371,9 @@ fn images(ui: &mut Ui, images: &[Image]) {
                 0 => widgets::text(ui, &image.name),
                 1 => widgets::text(ui, format::size(image.size)),
                 2 => widgets::text(ui, &image.created),
-                _ => widgets::text(ui, image.containers.to_string()),
+                3 => widgets::text(ui, image.containers.map_or("—".into(), |count| count.to_string())),
+                _ if is_unused(&image) => remove_button(ui, Thing::Image, item(image), idle, remove),
+                _ => {}
             });
             row.on_hover_text(&image.name);
         }
@@ -355,9 +382,12 @@ fn images(ui: &mut Ui, images: &[Image]) {
     });
 }
 
-fn volumes(ui: &mut Ui, volumes: &[Volume], docker: &Docker) {
+fn volumes(ui: &mut Ui, volumes: &[Volume], docker: &Docker, idle: bool, remove: &mut Option<Remove>) {
+    let is_unused = |volume: &&Volume| volume.containers == Some(0) && docker.users_of(&volume.name).is_empty();
+    let item = |volume: &Volume| Item::new(&volume.name, &volume.name, &measured(volume.size));
     widgets::card(ui, |ui| {
-        ui.strong("Volumes");
+        let unused = volumes.iter().filter(is_unused).map(item);
+        title(ui, "Volumes", "Remove Unused Volumes...", Thing::Volume, unused, idle, remove);
         if volumes.is_empty() {
             ui.weak("There are no volumes.");
             return;
@@ -374,26 +404,212 @@ fn volumes(ui: &mut Ui, volumes: &[Volume], docker: &Docker) {
                 0 => widgets::text(ui, &volume.name),
                 1 => widgets::text(ui, measured(volume.size)),
                 2 => widgets::text(ui, &users),
-                _ => widgets::text(ui, &volume.driver),
+                3 => widgets::text(ui, &volume.driver),
+                _ if is_unused(&volume) => remove_button(ui, Thing::Volume, item(volume), idle, remove),
+                _ => {}
             });
             row.on_hover_text(format!("{}\nUsed by: {users}", volume.name));
         }
     });
 }
 
-fn networks(ui: &mut Ui, networks: &[Network]) {
+fn networks(ui: &mut Ui, docker: &Docker, idle: bool, remove: &mut Option<Remove>) {
+    let item = |network: &Network| Item::new(&network.name, &network.name, &network.driver);
     widgets::card(ui, |ui| {
-        ui.strong("Networks");
+        let unused = docker.networks.iter().filter(|network| docker.is_unused(network)).map(item);
+        title(ui, "Networks", "Remove Unused Networks...", Thing::Network, unused, idle, remove);
         widgets::table_header(ui, &NETWORKS);
         ui.spacing_mut().item_spacing.y = 0.0;
-        for network in networks {
+        for network in &docker.networks {
             widgets::table_row(ui, &network.name, &NETWORKS, false, |ui, column| match column {
                 0 => widgets::text(ui, &network.name),
                 1 => widgets::text(ui, &network.driver),
-                _ => widgets::text(ui, &network.scope),
+                2 => widgets::text(ui, &network.scope),
+                _ if docker.is_unused(network) => remove_button(ui, Thing::Network, item(network), idle, remove),
+                _ => {}
             });
         }
     });
+}
+
+/// What the user wants to remove: one thing, or some of all that are unused.
+struct Remove {
+    thing: Thing,
+    items: Vec<Item>,
+    bulk: bool,
+}
+
+struct Item {
+    /// What Docker is told.
+    id: String,
+    name: String,
+    detail: String,
+    chosen: bool,
+}
+
+impl Item {
+    fn new(id: &str, name: &str, detail: &str) -> Self {
+        Self { id: id.into(), name: name.into(), detail: detail.into(), chosen: true }
+    }
+}
+
+/// The title of a card, with a button for all of its things that nothing uses.
+fn title(
+    ui: &mut Ui,
+    text: &str,
+    button: &str,
+    thing: Thing,
+    unused: impl Iterator<Item = Item>,
+    idle: bool,
+    remove: &mut Option<Remove>,
+) {
+    let mut unused = unused.peekable();
+    ui.horizontal(|ui| {
+        ui.strong(text);
+        widgets::right_aligned(ui, |ui| {
+            if unused.peek().is_some() && widgets::icon_button(ui, icons::BROOM, button, "", idle).clicked() {
+                // Volumes hold data, so the user has to choose each of them.
+                let items = unused.map(|item| Item { chosen: thing != Thing::Volume, ..item }).collect();
+                *remove = Some(Remove { thing, items, bulk: true });
+            }
+        });
+    });
+}
+
+fn remove_button(ui: &mut Ui, thing: Thing, item: Item, idle: bool, remove: &mut Option<Remove>) {
+    if widgets::icon_button(ui, icons::TRASH, "", &format!("Remove {}", item.name), idle).clicked() {
+        *remove = Some(Remove { thing, items: vec![item], bulk: false });
+    }
+}
+
+fn plural(thing: Thing) -> &'static str {
+    match thing {
+        Thing::Container => "containers",
+        Thing::Image => "images",
+        Thing::Volume => "volumes",
+        Thing::Network => "networks",
+        Thing::BuildCache => "caches",
+    }
+}
+
+/// What the user should know before it is gone.
+fn consequence(thing: Thing) -> &'static str {
+    match thing {
+        Thing::Container => "Files and logs inside a container are gone with it. Its volumes and its image are kept.",
+        Thing::Image => {
+            "An image from a registry can be downloaded again. One that you built or loaded yourself and did not push \
+             anywhere is gone for good."
+        }
+        Thing::Volume => {
+            "Volumes hold data, such as databases. It is gone for good. A volume can also belong to a project whose \
+             containers are removed at the moment, for example after docker compose down."
+        }
+        Thing::Network => "Docker Compose makes the networks of a project again when it starts.",
+        Thing::BuildCache => {
+            "The next builds start from the beginning, which can take long and downloads a lot. Images, containers \
+             and volumes are kept."
+        }
+    }
+}
+
+impl App {
+    fn ask_to_remove(&mut self, distro: String, remove: Remove) {
+        let title = format!("Remove {} from {distro}?", remove.items[0].name);
+        let text = format!("{} This cannot be undone.", consequence(remove.thing));
+        self.ask(&title, &text, "Remove", move |app, ctx| app.remove(ctx, distro, remove.thing, remove.items));
+    }
+
+    fn remove(&mut self, ctx: &egui::Context, distro: String, thing: Thing, items: Vec<Item>) {
+        let busy = match &items[..] {
+            [item] => format!("Removing {} from {distro}...", item.name),
+            _ => format!("Removing {} {} from {distro}...", items.len(), plural(thing)),
+        };
+        let ids: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
+        let name = distro.clone();
+        let task = move |wsl: &Wsl, progress: &Progress| wsl.docker_remove(&name, thing, &ids, progress);
+        self.operate_showing(ctx, &busy, task, move |app, _, removed| {
+            // What is shown has things that are gone.
+            app.docker.sizes = None;
+            app.status = match removed.count {
+                _ if thing == Thing::BuildCache => format!("Deleted the build cache in {distro}."),
+                0 => String::new(),
+                1 => format!("Removed 1 {} from {distro}.", plural(thing).trim_end_matches('s')),
+                count => format!("Removed {count} {} from {distro}.", plural(thing)),
+            };
+            if !removed.problems.is_empty() {
+                let problem = |problem: &String| {
+                    let named = items.iter().find_map(|item| {
+                        let why = problem.strip_prefix(item.id.as_str())?.strip_prefix(": ")?;
+                        Some(format!("{}: {why}", item.name))
+                    });
+                    named.unwrap_or_else(|| problem.clone())
+                };
+                let problems: Vec<String> = removed.problems.iter().map(problem).collect();
+                app.inform("Not everything could be removed", &problems.join("\n\n"));
+            }
+        });
+    }
+}
+
+/// Everything of one kind that nothing uses, to choose from.
+pub struct RemoveDialog {
+    distro: String,
+    thing: Thing,
+    items: Vec<Item>,
+}
+
+impl RemoveDialog {
+    pub fn show(mut self, app: &mut App, ctx: &egui::Context) -> Option<Dialog> {
+        let mut start = false;
+        let modal = widgets::dialog(ctx, egui::Id::unique("remove")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            let unused = if self.thing == Thing::Container { "stopped" } else { "unused" };
+            let title = format!("Remove {unused} {} from {}", plural(self.thing), self.distro);
+            ui.label(RichText::new(title).font(theme::semibold(18.0)));
+            ui.add_space(6.0);
+            let text = format!("{} This cannot be undone.", consequence(self.thing));
+            if matches!(self.thing, Thing::Image | Thing::Volume) {
+                warning(ui, &text)
+            } else {
+                drop(ui.weak(text))
+            }
+            ui.add_space(6.0);
+
+            let mut all = self.items.iter().all(|item| item.chosen);
+            if self.items.len() > 1 && ui.checkbox(&mut all, "Choose all").changed() {
+                self.items.iter_mut().for_each(|item| item.chosen = all);
+            }
+            let height = (ctx.content_rect().height() - 320.0).clamp(80.0, 360.0);
+            ScrollArea::vertical().max_height(height).show(ui, |ui| {
+                for item in &mut self.items {
+                    widgets::right_aligned(ui, |ui| {
+                        ui.add_space(12.0);
+                        ui.weak(&item.detail);
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.checkbox(&mut item.chosen, &item.name).on_hover_text(&item.name);
+                        });
+                    });
+                }
+            });
+            ui.add_space(10.0);
+
+            let count = self.items.iter().filter(|item| item.chosen).count();
+            widgets::right_aligned(ui, |ui| {
+                let ready = count > 0 && app.busy.is_none();
+                start = widgets::primary_button(ui, icons::TRASH, "Remove", "", ready).clicked();
+                let close = ui.button("Cancel").clicked();
+                ui.weak(format!("{count} of {} chosen", self.items.len()));
+                close
+            })
+            .inner
+        });
+        if start {
+            let chosen = self.items.into_iter().filter(|item| item.chosen).collect();
+            app.remove(ctx, self.distro, self.thing, chosen);
+            return None;
+        }
+        if modal.inner || modal.should_close() { None } else { Some(Dialog::Remove(self)) }
+    }
 }
 
 /// The last lines a container wrote. New ones appear while it is open.

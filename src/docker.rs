@@ -1,9 +1,10 @@
 //! What Docker does in a distribution: containers with their live figures, logs, and what its data takes.
-//! Nothing here changes anything, and a stopped distribution is never started just to look.
+//! Only `docker_remove` changes anything, and a stopped distribution is never started just to look.
 
 use regex_lite::Regex;
 use serde_json::Value;
 
+use crate::core::progress::{Progress, part};
 use crate::wsl::Wsl;
 
 /// Before each script: a Docker in rootless mode listens in a folder of its user, not where root looks.
@@ -48,6 +49,39 @@ docker system df --format '{{json .}}' && docker system df --verbose --format '{
 "#;
 
 const LOGS: &str = r#"timeout 30 docker logs --tail 1000 "$1" 2>&1"#;
+
+/// $1 is the kind, the others are what to remove. Never by force, so Docker itself refuses what is in use.
+const REMOVE: &str = r#"
+kind=$1
+shift
+if [ "$kind" = builder ]; then docker builder prune --all --force; exit; fi
+remove() {
+    names=$1
+    if [ "$kind" = image ]; then
+        # Without this check, one with several names would lose all but the last of them.
+        if [ -n "$(docker ps --all --quiet --filter "ancestor=$1")" ]; then
+            echo 'A container uses it, or an image made from it.'
+            return 1
+        fi
+        # By its ID, Docker does not remove one with several names.
+        tags=$(docker image inspect --format '{{range .RepoTags}}{{.}} {{end}}' "$1") || { echo "$tags"; return 1; }
+        names=${tags:-$1}
+    fi
+    # Names have no spaces.
+    docker "$kind" rm $names
+}
+for id; do
+    printf 'now %s\n' "$id"
+    if why=$(remove "$id" 2>&1 </dev/null); then
+        printf 'removed %s\n' "$id"
+    else
+        printf 'failed %s %s\n' "$id" "$(printf '%s' "$why" | tr '\n' ' ')"
+    fi
+done
+"#;
+
+/// Windows limits the length of a command, and names can have 255 characters.
+const AT_ONCE: usize = 100;
 
 /// Longer lines, such as a whole file as JSON, are cut: nobody reads them in a window.
 const MAX_LINE: usize = 2000;
@@ -107,6 +141,24 @@ pub struct Network {
     pub scope: String,
 }
 
+/// What can be removed.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Thing {
+    Container,
+    Image,
+    Volume,
+    Network,
+    /// As a whole.
+    BuildCache,
+}
+
+#[derive(Default)]
+pub struct Removed {
+    pub count: usize,
+    /// The ID or name of each that is still there, and why.
+    pub problems: Vec<String>,
+}
+
 pub struct Sizes {
     /// Images, containers, volumes and the build cache.
     pub kinds: Vec<Kind>,
@@ -126,9 +178,12 @@ pub struct Kind {
 }
 
 pub struct Image {
+    pub id: String,
+    /// The first of its names, as Docker lists no others.
     pub name: String,
     pub size: Option<u64>,
-    pub containers: u32,
+    /// How many have it, also stopped ones. Unknown when Docker does not say.
+    pub containers: Option<u32>,
     /// Such as "2 weeks ago".
     pub created: String,
 }
@@ -138,18 +193,29 @@ pub struct Volume {
     pub driver: String,
     /// Unknown when the data is somewhere else.
     pub size: Option<u64>,
-    pub containers: u32,
+    pub containers: Option<u32>,
+}
+
+impl Container {
+    /// Docker only removes those that do not run.
+    pub fn has_ended(&self) -> bool {
+        ["Exited", "Created", "Dead"].iter().any(|state| self.status.starts_with(state))
+    }
 }
 
 impl Docker {
-    /// Its data is in a disk of its own, not in the distribution.
-    pub fn is_desktop(&self) -> bool {
-        self.system == "Docker Desktop"
+    /// Whether no container has it, not even a stopped one, and it is not one of Docker's own.
+    pub fn is_unused(&self, network: &Network) -> bool {
+        const OWN: [&str; 5] = ["bridge", "host", "none", "docker_gwbridge", "ingress"];
+        let has_it = |container: &Container| container.networks.split(',').any(|name| name == network.name);
+        network.scope == "local" && !OWN.contains(&network.name.as_str()) && !self.containers.iter().any(has_it)
     }
 
     /// The use of all cores together, 0 to 100.
     pub fn cpu_percent(&self) -> f64 {
-        self.stats().map(|stats| stats.cpu_percent).sum::<f64>() / f64::from(self.cpus.max(1))
+        // The sum of nothing is -0.
+        self.stats().map(|stats| stats.cpu_percent).fold(0.0, |sum, percent| sum + percent)
+            / f64::from(self.cpus.max(1))
     }
 
     pub fn memory_used(&self) -> u64 {
@@ -215,7 +281,7 @@ impl Wsl {
                 name: text(volume, "Name"),
                 driver: text(volume, "Driver"),
                 size: size(volume, "Size"),
-                containers: number(volume, "Links"),
+                containers: text(volume, "Links").parse().ok(),
             }));
         }
         images.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
@@ -238,6 +304,47 @@ impl Wsl {
             shown.chars().filter(|c| *c == '\t' || !c.is_control()).take(MAX_LINE).collect()
         };
         Ok(output.split_terminator('\n').map(plain).collect())
+    }
+
+    /// Removes what was chosen by ID or name, and nothing else. The build cache has no parts to choose.
+    pub fn docker_remove(
+        &self,
+        distro: &str,
+        thing: Thing,
+        ids: &[String],
+        progress: &Progress,
+    ) -> Result<Removed, String> {
+        if !self.runs(distro)? {
+            return Err(format!("{distro} is stopped."));
+        }
+        let kind = match thing {
+            Thing::Container => "container",
+            Thing::Image => "image",
+            Thing::Volume => "volume",
+            Thing::Network => "network",
+            Thing::BuildCache => "builder",
+        };
+        let script = format!("{FIND}{REMOVE}");
+        if thing == Thing::BuildCache {
+            return self.long_script(distro, true, &script, &[kind], &|_| {}).map(|_| Removed::default());
+        }
+
+        let mut removed = Removed::default();
+        for (round, some) in ids.chunks(AT_ONCE).enumerate() {
+            let args: Vec<&str> = std::iter::once(kind).chain(some.iter().map(String::as_str)).collect();
+            let on_line = |line: &str| {
+                let at = line.strip_prefix("now ").and_then(|id| some.iter().position(|other| other == id));
+                if let Some(at) = at {
+                    let done = round * AT_ONCE + at;
+                    progress.set(format!("{} of {}", done + 1, ids.len()), part(done as u64, ids.len() as u64));
+                }
+            };
+            let output = self.long_script(distro, true, &script, &args, &on_line)?;
+            removed.count += output.lines().filter(|line| line.starts_with("removed ")).count();
+            let problems = output.lines().filter_map(|line| line.strip_prefix("failed ")?.split_once(' '));
+            removed.problems.extend(problems.map(|(id, why)| format!("{id}: {}", why.trim())));
+        }
+        Ok(removed)
     }
 
     fn runs(&self, distro: &str) -> Result<bool, String> {
@@ -300,14 +407,17 @@ fn container(value: &Value) -> Container {
 
 fn image(value: &Value) -> Image {
     let (repository, tag) = (text(value, "Repository"), text(value, "Tag"));
+    let id = text(value, "ID");
+    let short: String = id.trim_start_matches("sha256:").chars().take(12).collect();
     Image {
+        id,
         name: match (repository.as_str(), tag.as_str()) {
-            ("<none>", _) => "(no name)".into(),
+            ("<none>", _) => format!("(no name) {short}"),
             (_, "<none>") => repository,
             _ => format!("{repository}:{tag}"),
         },
         size: size(value, "Size"),
-        containers: number(value, "Containers"),
+        containers: text(value, "Containers").parse().ok(),
         created: text(value, "CreatedSince"),
     }
 }
