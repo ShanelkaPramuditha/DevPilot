@@ -1,9 +1,12 @@
 //! The Docker page: containers with their live figures and logs, what images and volumes take, and
 //! removing what nothing uses.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, RichText, ScrollArea, Ui};
+use eframe::egui::{
+    self, Checkbox, Label, RichText, Role, ScrollArea, Sense, TextEdit, Ui, UiBuilder, WidgetInfo, vec2,
+};
 
 use super::actions::Action;
 use super::cleanup::warning;
@@ -11,7 +14,7 @@ use super::usage::{INTERVALS, tile};
 use super::{App, Dialog, Installed, Message, Page, icons, theme, widgets};
 use crate::core::format;
 use crate::core::progress::Progress;
-use crate::docker::{Container, Docker, Image, Kind, Network, Sizes, State, Thing, Volume};
+use crate::docker::{Container, Details, Docker, Image, Kind, Network, Sizes, State, Thing, Volume};
 use crate::wsl::Wsl;
 
 /// How often open logs are read again.
@@ -35,6 +38,35 @@ pub struct DockerPage {
     measuring: bool,
     /// The sizes are only read when the user asks, as Docker goes through every volume.
     sizes_due: bool,
+    filter: Filter,
+    /// What is chosen in the tables, by ID or name.
+    chosen: HashSet<(Thing, String)>,
+}
+
+#[derive(Default)]
+struct Filter {
+    text: String,
+    show: Show,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Show {
+    #[default]
+    All,
+    Used,
+    Unused,
+}
+
+impl Filter {
+    fn matches(&self, row: &Row) -> bool {
+        let words = row.words.to_lowercase();
+        let shown = match self.show {
+            Show::All => true,
+            Show::Used => row.in_use,
+            Show::Unused => !row.in_use,
+        };
+        shown && self.text.to_lowercase().split_whitespace().all(|word| words.contains(word))
+    }
 }
 
 impl DockerPage {
@@ -46,6 +78,7 @@ impl DockerPage {
     fn choose(&mut self, distro: Option<String>) {
         self.distro = distro;
         (self.state, self.sizes) = (None, None);
+        self.chosen.clear();
         self.read_soon();
     }
 }
@@ -141,8 +174,7 @@ impl App {
         ui.add_space(4.0);
 
         let mut request = None;
-        let mut logs = None;
-        let mut remove = None;
+        let mut wanted = None;
         let idle = self.busy.is_none();
         match &self.docker.state {
             None => widgets::placeholder(ui, "", "Asking Docker...", self.busy.as_deref().unwrap_or("")),
@@ -167,9 +199,12 @@ impl App {
                 widgets::placeholder(ui, icons::WARNING, &format!("Docker does not run in {distro}"), &text);
             }
             Some(Ok(State::Ready(docker))) => {
+                filter_bar(ui, &mut self.docker.filter);
+                let (filter, chosen) = (&self.docker.filter, &mut self.docker.chosen);
+                let mut tables = Tables { idle, filter, chosen, wanted: &mut wanted };
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     figures(ui, docker, self.docker.sizes.as_ref());
-                    containers(ui, docker, idle, &mut logs, &mut remove);
+                    containers(ui, docker, &mut tables);
                     match &self.docker.sizes {
                         None => widgets::card(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -181,12 +216,12 @@ impl App {
                             ui.label(format!("The sizes could not be read: {error}"));
                         }),
                         Some(Ok(sizes)) => {
-                            data(ui, &sizes.kinds, idle, &mut remove);
-                            images(ui, &sizes.images, idle, &mut remove);
-                            volumes(ui, &sizes.volumes, docker, idle, &mut remove);
+                            data(ui, &sizes.kinds, &mut tables);
+                            images(ui, &sizes.images, &mut tables);
+                            volumes(ui, &sizes.volumes, docker, &mut tables);
                         }
                     }
-                    networks(ui, docker, idle, &mut remove);
+                    networks(ui, docker, &mut tables);
                     ui.weak(format!("Docker {} · {}", docker.version, docker.system));
                 });
             }
@@ -205,18 +240,33 @@ impl App {
         if let Some(action) = request {
             self.request(&ctx, action);
         }
-        match remove {
-            Some(Remove { items, bulk: true, thing }) => {
+        match wanted {
+            Some(Wanted::Remove(Remove { items, bulk: true, thing })) => {
                 self.dialog = Some(Dialog::Remove(RemoveDialog { distro, thing, items }));
-                return;
             }
-            Some(remove) => return self.ask_to_remove(distro, remove),
+            Some(Wanted::Remove(remove)) => self.ask_to_remove(distro, remove),
+            Some(Wanted::Logs(id, name)) => self.dialog = Some(Dialog::Logs(LogsDialog::new(distro, id, name))),
+            Some(Wanted::Details(thing, item, removable)) => {
+                self.dialog = Some(Dialog::Details(DetailsDialog::new(distro, thing, item, removable)));
+            }
             None => {}
         }
-        if let Some((id, name)) = logs {
-            self.dialog = Some(Dialog::Logs(LogsDialog { distro, id, name, lines: None, reading: false, due: None }));
-        }
     }
+}
+
+fn filter_bar(ui: &mut Ui, filter: &mut Filter) {
+    ui.horizontal(|ui| {
+        let label = ui.weak("Filter");
+        let hint = "Name, image, network...";
+        ui.add(TextEdit::singleline(&mut filter.text).hint_text(hint).desired_width(220.0)).labelled_by(label.id);
+        if !filter.text.is_empty() && widgets::icon_button(ui, "", "Clear", "Clear the filter", true).clicked() {
+            filter.text.clear();
+        }
+        ui.add_space(12.0);
+        let choices = [(Show::All, "Everything"), (Show::Used, "Only in use"), (Show::Unused, "Only unused")];
+        widgets::choose_inline(ui, "Show", &mut filter.show, &choices);
+    });
+    ui.add_space(4.0);
 }
 
 fn figures(ui: &mut Ui, docker: &Docker, sizes: Option<&Result<Sizes, String>>) {
@@ -255,29 +305,169 @@ fn measured(bytes: Option<u64>) -> String {
     if bytes == Some(0) { "0 B".into() } else { format::size(bytes) }
 }
 
-/// `logs` takes the container whose logs the user wants to read.
-fn containers(
-    ui: &mut Ui,
-    docker: &Docker,
+/// What the tables have in common.
+struct Tables<'a> {
     idle: bool,
-    logs: &mut Option<(String, String)>,
-    remove: &mut Option<Remove>,
-) {
-    let item = |container: &Container| Item::new(&container.id, &container.name, &container.status);
-    widgets::card(ui, |ui| {
-        let ended = docker.containers.iter().filter(|container| container.has_ended()).map(item);
-        title(ui, "Containers", "Remove Stopped Containers...", Thing::Container, ended, idle, remove);
-        if docker.containers.is_empty() {
-            ui.weak("There are no containers.");
+    filter: &'a Filter,
+    chosen: &'a mut HashSet<(Thing, String)>,
+    wanted: &'a mut Option<Wanted>,
+}
+
+/// What the user clicked on.
+enum Wanted {
+    Remove(Remove),
+    /// The ID and name of a container.
+    Logs(String, String),
+    /// And whether it can be removed.
+    Details(Thing, Item, bool),
+}
+
+struct Row {
+    item: Item,
+    /// What a screen reader says.
+    label: String,
+    /// What the filter looks at.
+    words: String,
+    in_use: bool,
+    removable: bool,
+}
+
+impl Tables<'_> {
+    /// A card with a table. `cell` draws all columns but the last one, which has the buttons, and the
+    /// first one gets a box to choose the row.
+    fn show<T>(
+        &mut self,
+        ui: &mut Ui,
+        thing: Thing,
+        columns: &[(&str, f32)],
+        things: &[T],
+        describe: impl Fn(&T) -> Row,
+        mut cell: impl FnMut(&mut Ui, &T, usize),
+    ) {
+        let rows: Vec<(&T, Row)> = things.iter().map(|thing| (thing, describe(thing))).collect();
+        // A new volume can have the name of one that is gone.
+        let can_go = |id: &str| rows.iter().any(|(_, row)| row.removable && row.item.id == id);
+        self.chosen.retain(|(kind, id)| *kind != thing || can_go(id));
+        let shown: Vec<&(&T, Row)> = rows.iter().filter(|(_, row)| self.filter.matches(row)).collect();
+        self.title(ui, thing, shown.iter().map(|(_, row)| row).filter(|row| row.removable));
+        if shown.is_empty() {
+            ui.weak(match rows.is_empty() {
+                true => format!("There are no {}.", plural(thing)),
+                false => format!("No {} match the filter.", plural(thing)),
+            });
             return;
         }
-        widgets::table_header(ui, &CONTAINERS);
+
+        widgets::table_header(ui, columns);
         ui.spacing_mut().item_spacing.y = 2.0;
-        for container in &docker.containers {
-            let mut open = false;
-            let label = format!("{}, {}", container.name, container.status);
+        for (thing_in_row, row) in shown {
+            let item = &row.item;
+            let key = (thing, item.id.clone());
+            let mut chosen = row.removable && self.chosen.contains(&key);
+            let mut wanted = None;
+            let response = widgets::table_row(ui, &row.label, columns, chosen, |ui, column| {
+                if column == 0 {
+                    choose_box(ui, &item.name, row.removable, &mut chosen);
+                }
+                if column + 1 < columns.len() {
+                    return cell(ui, thing_in_row, column);
+                }
+                if thing == Thing::Container
+                    && widgets::icon_button(ui, icons::LOGS, "", &format!("Logs of {}", item.name), true).clicked()
+                {
+                    wanted = Some(Wanted::Logs(item.id.clone(), item.name.clone()));
+                }
+                let name = format!("Remove {}", item.name);
+                if row.removable && widgets::icon_button(ui, icons::TRASH, "", &name, self.idle).clicked() {
+                    wanted = Some(Wanted::Remove(Remove { thing, items: vec![item.clone()], bulk: false }));
+                }
+            });
+            if response.on_hover_text(format!("{}\nClick for details", item.name)).clicked() {
+                wanted = wanted.or(Some(Wanted::Details(thing, item.clone(), row.removable)));
+            }
+            if chosen {
+                self.chosen.insert(key)
+            } else {
+                self.chosen.remove(&key)
+            };
+            if wanted.is_some() {
+                *self.wanted = wanted;
+            }
+        }
+    }
+
+    /// The title of a card, with a button for what is chosen, or else for all that nothing uses.
+    fn title<'r>(&mut self, ui: &mut Ui, thing: Thing, removable: impl Iterator<Item = &'r Row>) {
+        let items: Vec<Item> = removable.map(|row| row.item.clone()).collect();
+        // What the filter hides is not removed, also when it was chosen before.
+        let chosen: Vec<Item> =
+            items.iter().filter(|item| self.chosen.contains(&(thing, item.id.clone()))).cloned().collect();
+        let name = capital(plural(thing));
+        ui.horizontal(|ui| {
+            ui.strong(&name);
+            widgets::right_aligned(ui, |ui| {
+                if !chosen.is_empty() {
+                    let name = if chosen.len() == 1 { name.trim_end_matches('s') } else { &name };
+                    let text = format!("Remove {} Chosen {name}...", chosen.len());
+                    if widgets::primary_button(ui, icons::TRASH, &text, "", self.idle).clicked() {
+                        *self.wanted = Some(Wanted::Remove(Remove { thing, items: chosen, bulk: true }));
+                    }
+                } else if !items.is_empty() {
+                    let kind = if thing == Thing::Container { "Stopped" } else { "Unused" };
+                    if widgets::icon_button(ui, icons::BROOM, &format!("Remove {kind} {name}..."), "", self.idle)
+                        .clicked()
+                    {
+                        // Volumes hold data, so the user has to choose each of them.
+                        let chosen = thing != Thing::Volume;
+                        let items = items.into_iter().map(|item| Item { chosen, ..item }).collect();
+                        *self.wanted = Some(Wanted::Remove(Remove { thing, items, bulk: true }));
+                    }
+                }
+            });
+        });
+    }
+}
+
+/// What cannot be removed has room in place of a box, so that all names begin at the same place.
+fn choose_box(ui: &mut Ui, name: &str, removable: bool, chosen: &mut bool) {
+    let size = 22.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    if !removable {
+        return;
+    }
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
+    ui.spacing_mut().interact_size = vec2(size, size);
+    // The usual line can hardly be seen on a card.
+    ui.visuals_mut().widgets.inactive.bg_stroke.color = theme::palette(&ui).muted;
+    let response = ui.add(Checkbox::without_text(chosen));
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, *chosen, format!("Choose {name}")));
+}
+
+fn capital(word: &str) -> String {
+    word[..1].to_uppercase() + &word[1..]
+}
+
+fn containers(ui: &mut Ui, docker: &Docker, tables: &mut Tables) {
+    let describe = |container: &Container| Row {
+        item: Item::new(&container.id, &container.name, &container.status),
+        label: format!("{}, {}", container.name, container.status),
+        words: [
+            container.name.as_str(),
+            &container.id,
+            &container.image,
+            &container.status,
+            &container.ports,
+            &container.networks,
+            &container.mounts.join(" "),
+        ]
+        .join(" "),
+        in_use: !container.has_ended(),
+        removable: container.has_ended(),
+    };
+    widgets::card(ui, |ui| {
+        tables.show(ui, Thing::Container, &CONTAINERS, &docker.containers, describe, |ui, container, column| {
             let stats = container.stats.as_ref();
-            let row = widgets::table_row(ui, &label, &CONTAINERS, false, |ui, column| match column {
+            match column {
                 0 => {
                     let colors = theme::palette(ui);
                     widgets::dot(ui, if container.running { colors.success } else { colors.muted });
@@ -287,53 +477,23 @@ fn containers(
                 2 => widgets::text(ui, &container.image),
                 3 => widgets::text(ui, stats.map_or("—".into(), |stats| format!("{:.1}%", stats.cpu_percent))),
                 4 => widgets::text(ui, format::size(stats.map(|stats| stats.memory))),
-                5 => widgets::text(ui, if container.ports.is_empty() { "—" } else { &container.ports }),
-                _ => {
-                    let name = format!("Logs of {}", container.name);
-                    open = widgets::icon_button(ui, icons::LOGS, "", &name, true).clicked();
-                    if container.has_ended() {
-                        remove_button(ui, Thing::Container, item(container), idle, remove);
-                    }
-                }
-            });
-            if row.on_hover_text(details(container)).clicked() || open {
-                *logs = Some((container.id.clone(), container.name.clone()));
+                _ => widgets::text(ui, if container.ports.is_empty() { "—" } else { &container.ports }),
             }
-        }
+        });
     });
 }
 
-/// What has no column.
-fn details(container: &Container) -> String {
-    let id: String = container.id.chars().take(12).collect();
-    let mut lines =
-        vec![format!("Status: {}", container.status), format!("ID: {id}"), format!("Command: {}", container.command)];
-    let mut add = |title: &str, text: &str| {
-        if !text.is_empty() {
-            lines.push(format!("{title}: {text}"));
-        }
-    };
-    add("Image", &container.image);
-    add("Ports", &container.ports);
-    add("Networks", &container.networks);
-    add("Volumes and folders", &container.mounts.join(", "));
-    if let Some(stats) = &container.stats {
-        add("Network received / sent", &stats.network);
-        add("Disk read / written", &stats.disk);
-        add("Processes", &stats.processes.to_string());
-    }
-    lines.join("\n")
-}
-
-fn data(ui: &mut Ui, kinds: &[Kind], idle: bool, remove: &mut Option<Remove>) {
+fn data(ui: &mut Ui, kinds: &[Kind], tables: &mut Tables) {
     widgets::card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.strong("What Docker keeps on the disk");
             widgets::right_aligned(ui, |ui| {
                 let has_cache = kinds.iter().any(|kind| kind.name == "Build cache" && kind.reclaimable > 0);
-                if has_cache && widgets::icon_button(ui, icons::BROOM, "Delete Build Cache...", "", idle).clicked() {
+                if has_cache
+                    && widgets::icon_button(ui, icons::BROOM, "Delete Build Cache...", "", tables.idle).clicked()
+                {
                     let items = vec![Item::new("", "the build cache", "")];
-                    *remove = Some(Remove { thing: Thing::BuildCache, items, bulk: false });
+                    *tables.wanted = Some(Wanted::Remove(Remove { thing: Thing::BuildCache, items, bulk: false }));
                 }
             });
         });
@@ -351,84 +511,69 @@ fn data(ui: &mut Ui, kinds: &[Kind], idle: bool, remove: &mut Option<Remove>) {
     });
 }
 
-fn images(ui: &mut Ui, images: &[Image], idle: bool, remove: &mut Option<Remove>) {
-    let is_unused = |image: &&Image| image.containers == Some(0);
-    let item = |image: &Image| {
+fn images(ui: &mut Ui, images: &[Image], tables: &mut Tables) {
+    let describe = |image: &Image| {
         let detail = format!("{}, {}", format::size(image.size), image.created);
-        Item::new(&image.id, &image.name, &detail)
+        let is_unused = image.containers == Some(0);
+        Row {
+            item: Item::new(&image.id, &image.name, &detail),
+            label: image.name.clone(),
+            words: format!("{} {}", image.name, image.id),
+            in_use: !is_unused,
+            removable: is_unused,
+        }
     };
     widgets::card(ui, |ui| {
-        let unused = images.iter().filter(is_unused).map(item);
-        title(ui, "Images", "Remove Unused Images...", Thing::Image, unused, idle, remove);
-        if images.is_empty() {
-            ui.weak("There are no images.");
-            return;
-        }
-        widgets::table_header(ui, &IMAGES);
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for image in images {
-            let row = widgets::table_row(ui, &image.name, &IMAGES, false, |ui, column| match column {
-                0 => widgets::text(ui, &image.name),
-                1 => widgets::text(ui, format::size(image.size)),
-                2 => widgets::text(ui, &image.created),
-                3 => widgets::text(ui, image.containers.map_or("—".into(), |count| count.to_string())),
-                _ if is_unused(&image) => remove_button(ui, Thing::Image, item(image), idle, remove),
-                _ => {}
-            });
-            row.on_hover_text(&image.name);
-        }
+        tables.show(ui, Thing::Image, &IMAGES, images, describe, |ui, image, column| match column {
+            0 => widgets::text(ui, &image.name),
+            1 => widgets::text(ui, format::size(image.size)),
+            2 => widgets::text(ui, &image.created),
+            _ => widgets::text(ui, image.containers.map_or("—".into(), |count| count.to_string())),
+        });
         ui.add_space(4.0);
         ui.weak("Images can share parts, so together they can take less than their sizes added up.");
     });
 }
 
-fn volumes(ui: &mut Ui, volumes: &[Volume], docker: &Docker, idle: bool, remove: &mut Option<Remove>) {
-    let is_unused = |volume: &&Volume| volume.containers == Some(0) && docker.users_of(&volume.name).is_empty();
-    let item = |volume: &Volume| Item::new(&volume.name, &volume.name, &measured(volume.size));
+fn volumes(ui: &mut Ui, volumes: &[Volume], docker: &Docker, tables: &mut Tables) {
+    let users = |volume: &Volume| match docker.users_of(&volume.name)[..] {
+        [] => "No container".to_string(),
+        ref names => names.join(", "),
+    };
+    let describe = |volume: &Volume| {
+        let is_unused = volume.containers == Some(0) && docker.users_of(&volume.name).is_empty();
+        Row {
+            item: Item::new(&volume.name, &volume.name, &measured(volume.size)),
+            label: format!("{}, {}, {}", volume.name, measured(volume.size), users(volume)),
+            words: format!("{} {} {}", volume.name, docker.users_of(&volume.name).join(" "), volume.driver),
+            in_use: !is_unused,
+            removable: is_unused,
+        }
+    };
     widgets::card(ui, |ui| {
-        let unused = volumes.iter().filter(is_unused).map(item);
-        title(ui, "Volumes", "Remove Unused Volumes...", Thing::Volume, unused, idle, remove);
-        if volumes.is_empty() {
-            ui.weak("There are no volumes.");
-            return;
-        }
-        widgets::table_header(ui, &VOLUMES);
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for volume in volumes {
-            let users = match docker.users_of(&volume.name)[..] {
-                [] => "No container".into(),
-                ref names => names.join(", "),
-            };
-            let label = format!("{}, {}, {users}", volume.name, measured(volume.size));
-            let row = widgets::table_row(ui, &label, &VOLUMES, false, |ui, column| match column {
-                0 => widgets::text(ui, &volume.name),
-                1 => widgets::text(ui, measured(volume.size)),
-                2 => widgets::text(ui, &users),
-                3 => widgets::text(ui, &volume.driver),
-                _ if is_unused(&volume) => remove_button(ui, Thing::Volume, item(volume), idle, remove),
-                _ => {}
-            });
-            row.on_hover_text(format!("{}\nUsed by: {users}", volume.name));
-        }
+        tables.show(ui, Thing::Volume, &VOLUMES, volumes, describe, |ui, volume, column| match column {
+            0 => widgets::text(ui, &volume.name),
+            1 => widgets::text(ui, measured(volume.size)),
+            2 => widgets::text(ui, users(volume)),
+            _ => widgets::text(ui, &volume.driver),
+        });
     });
 }
 
-fn networks(ui: &mut Ui, docker: &Docker, idle: bool, remove: &mut Option<Remove>) {
-    let item = |network: &Network| Item::new(&network.name, &network.name, &network.driver);
+fn networks(ui: &mut Ui, docker: &Docker, tables: &mut Tables) {
+    let describe = |network: &Network| Row {
+        item: Item::new(&network.name, &network.name, &network.driver),
+        label: network.name.clone(),
+        words: format!("{} {} {}", network.name, network.driver, network.scope),
+        in_use: docker.is_connected(network),
+        removable: docker.is_unused(network),
+    };
     widgets::card(ui, |ui| {
-        let unused = docker.networks.iter().filter(|network| docker.is_unused(network)).map(item);
-        title(ui, "Networks", "Remove Unused Networks...", Thing::Network, unused, idle, remove);
-        widgets::table_header(ui, &NETWORKS);
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for network in &docker.networks {
-            widgets::table_row(ui, &network.name, &NETWORKS, false, |ui, column| match column {
-                0 => widgets::text(ui, &network.name),
-                1 => widgets::text(ui, &network.driver),
-                2 => widgets::text(ui, &network.scope),
-                _ if docker.is_unused(network) => remove_button(ui, Thing::Network, item(network), idle, remove),
-                _ => {}
-            });
-        }
+        tables.show(ui, Thing::Network, &NETWORKS, &docker.networks, describe, |ui, network, column| match column {
+            0 => widgets::text(ui, &network.name),
+            1 => widgets::text(ui, &network.driver),
+            _ => widgets::text(ui, &network.scope),
+        });
     });
 }
 
@@ -439,6 +584,7 @@ struct Remove {
     bulk: bool,
 }
 
+#[derive(Clone)]
 struct Item {
     /// What Docker is told.
     id: String,
@@ -450,35 +596,6 @@ struct Item {
 impl Item {
     fn new(id: &str, name: &str, detail: &str) -> Self {
         Self { id: id.into(), name: name.into(), detail: detail.into(), chosen: true }
-    }
-}
-
-/// The title of a card, with a button for all of its things that nothing uses.
-fn title(
-    ui: &mut Ui,
-    text: &str,
-    button: &str,
-    thing: Thing,
-    unused: impl Iterator<Item = Item>,
-    idle: bool,
-    remove: &mut Option<Remove>,
-) {
-    let mut unused = unused.peekable();
-    ui.horizontal(|ui| {
-        ui.strong(text);
-        widgets::right_aligned(ui, |ui| {
-            if unused.peek().is_some() && widgets::icon_button(ui, icons::BROOM, button, "", idle).clicked() {
-                // Volumes hold data, so the user has to choose each of them.
-                let items = unused.map(|item| Item { chosen: thing != Thing::Volume, ..item }).collect();
-                *remove = Some(Remove { thing, items, bulk: true });
-            }
-        });
-    });
-}
-
-fn remove_button(ui: &mut Ui, thing: Thing, item: Item, idle: bool, remove: &mut Option<Remove>) {
-    if widgets::icon_button(ui, icons::TRASH, "", &format!("Remove {}", item.name), idle).clicked() {
-        *remove = Some(Remove { thing, items: vec![item], bulk: false });
     }
 }
 
@@ -554,6 +671,150 @@ impl App {
     }
 }
 
+/// More about one thing: where it is, and what uses it.
+pub struct DetailsDialog {
+    distro: String,
+    thing: Thing,
+    item: Item,
+    removable: bool,
+    details: Option<Result<Details, String>>,
+    reading: bool,
+}
+
+impl DetailsDialog {
+    fn new(distro: String, thing: Thing, item: Item, removable: bool) -> Self {
+        Self { distro, thing, item, removable, details: None, reading: false }
+    }
+
+    pub fn show(mut self, app: &mut App, ctx: &egui::Context) -> Option<Dialog> {
+        self.read(app, ctx);
+        let mut other = None;
+        let mut remove = false;
+        let mut logs = false;
+        let modal = widgets::dialog(ctx, egui::Id::unique("details")).show(ctx, |ui| {
+            ui.set_width(600.0);
+            ui.add(Label::new(RichText::new(&self.item.name).font(theme::semibold(18.0))).truncate());
+            let kind = capital(plural(self.thing).trim_end_matches('s'));
+            ui.weak(format!("{kind} in {}: {}", self.distro, self.item.detail));
+            ui.add_space(6.0);
+            let height = (ctx.content_rect().height() - 220.0).max(120.0);
+            ScrollArea::vertical().max_height(height).show(ui, |ui| match &self.details {
+                None => drop(ui.spinner()),
+                Some(Err(error)) => drop(ui.label(format!("The details could not be read: {error}"))),
+                Some(Ok(details)) => {
+                    for (title, value) in self.live(app).iter().chain(&details.facts) {
+                        fact(ui, title, value);
+                    }
+                    if self.thing != Thing::Container {
+                        other = self.users(ui, details);
+                    }
+                }
+            });
+            ui.add_space(10.0);
+            widgets::right_aligned(ui, |ui| {
+                let close = ui.button("Close").clicked();
+                let idle = app.busy.is_none();
+                remove = self.removable && widgets::icon_button(ui, icons::TRASH, "Remove...", "", idle).clicked();
+                logs = self.thing == Thing::Container
+                    && widgets::icon_button(ui, icons::LOGS, "Show Logs", "", true).clicked();
+                close
+            })
+            .inner
+        });
+        if logs {
+            return Some(Dialog::Logs(LogsDialog::new(self.distro, self.item.id, self.item.name)));
+        }
+        if remove {
+            app.ask_to_remove(self.distro, Remove { thing: self.thing, items: vec![self.item], bulk: false });
+            return None;
+        }
+        if other.is_some() {
+            return other.map(Dialog::Details);
+        }
+        if modal.inner || modal.should_close() { None } else { Some(Dialog::Details(self)) }
+    }
+
+    /// What the page measures anyway, for a container that runs.
+    fn live(&self, app: &App) -> Vec<(String, String)> {
+        let Some(Ok(State::Ready(docker))) = &app.docker.state else {
+            return Vec::new();
+        };
+        let container = docker.containers.iter().find(|c| self.thing == Thing::Container && c.id == self.item.id);
+        let Some(stats) = container.and_then(|container| container.stats.as_ref()) else {
+            return Vec::new();
+        };
+        let used = format!(
+            "{:.1}% of one core, {} of memory, {} processes",
+            stats.cpu_percent,
+            format::size(Some(stats.memory)),
+            stats.processes
+        );
+        let facts = [
+            ("Uses", used),
+            ("Network", format!("{} received / sent", stats.network)),
+            ("Disk", format!("{} read / written", stats.disk)),
+        ];
+        facts.map(|(title, value)| (title.to_string(), value)).into()
+    }
+
+    /// The containers that use it. Returns the one the user wants to see.
+    fn users(&self, ui: &mut Ui, details: &Details) -> Option<DetailsDialog> {
+        ui.add_space(8.0);
+        ui.strong("Used by");
+        if details.users.is_empty() {
+            ui.weak("No container uses it, not even a stopped one.");
+        }
+        let mut other = None;
+        for user in &details.users {
+            widgets::right_aligned(ui, |ui| {
+                ui.add_space(12.0);
+                if widgets::icon_button(ui, "", "Details", &format!("Details of {}", user.name), true).clicked() {
+                    let ended = ["exited", "created", "dead"].contains(&user.state.as_str());
+                    let item = Item::new(&user.id, &user.name, &user.state);
+                    other = Some(DetailsDialog::new(self.distro.clone(), Thing::Container, item, ended));
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let colors = theme::palette(ui);
+                    widgets::dot(ui, if user.state == "running" { colors.success } else { colors.muted });
+                    ui.label(&user.name);
+                    ui.weak(&user.state);
+                    ui.add(Label::new(&user.place).truncate()).on_hover_text(&user.place);
+                });
+            });
+        }
+        other
+    }
+
+    fn read(&mut self, app: &App, ctx: &egui::Context) {
+        // A script would start a distribution again that is just being stopped.
+        if self.reading || self.details.is_some() || app.busy.is_some() {
+            return;
+        }
+        self.reading = true;
+        let (distro, thing, id) = (self.distro.clone(), self.thing, self.item.id.clone());
+        app.work(ctx, move |wsl| {
+            let details = wsl.docker_details(&distro, thing, &id);
+            Message::Then(Box::new(move |app, _| {
+                if let Some(Dialog::Details(dialog)) = &mut app.dialog
+                    && (dialog.thing, &dialog.item.id) == (thing, &id)
+                {
+                    dialog.details = Some(details);
+                }
+            }))
+        });
+    }
+}
+
+fn fact(ui: &mut Ui, title: &str, value: &str) {
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(vec2(100.0, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_min_width(100.0);
+            ui.weak(title);
+        });
+        ui.add(Label::new(value).wrap());
+    });
+}
+
 /// Everything of one kind that nothing uses, to choose from.
 pub struct RemoveDialog {
     distro: String,
@@ -627,6 +888,10 @@ pub struct LogsDialog {
 }
 
 impl LogsDialog {
+    fn new(distro: String, id: String, name: String) -> Self {
+        Self { distro, id, name, lines: None, reading: false, due: None }
+    }
+
     pub fn show(mut self, app: &mut App, ctx: &egui::Context) -> Option<Dialog> {
         self.read_when_due(app, ctx);
         let window = ctx.content_rect().size();

@@ -1239,7 +1239,7 @@ fn docker_is_not_asked_while_a_distribution_is_being_stopped() {
 
     harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
     harness.run_steps(3);
-    harness.get_by_role(TextInput).type_text("stopubuntu");
+    harness.get_all_by_role(TextInput).last().unwrap().type_text("stopubuntu");
     harness.run_steps(2);
     harness.key_press(Key::Enter);
     wait(&mut harness, "the stop", |_| called(&calls, "--terminate Ubuntu"));
@@ -1254,4 +1254,101 @@ fn docker_is_not_asked_while_a_distribution_is_being_stopped() {
     assert!(!during);
     // It goes on when that is done.
     wait(&mut harness, "the next read", |_| calls.lock().unwrap().iter().any(|call| call.contains("--distribution")));
+}
+
+/// The Docker page with a second unused volume, in a window that shows all of it.
+fn docker_page() -> (Harness<'static>, Calls) {
+    let more = r#""Volumes":[{"Driver":"local","Links":"0","Name":"scratch","Size":"1GB"},"#;
+    let sizes = DOCKER_SIZES.replace(r#""Volumes":["#, more);
+    let (mut harness, calls) = sized_app(vec2(1100.0, 1500.0), move |args, stdin| match args {
+        _ if stdin.contains("docker system df") => ok(&sizes),
+        _ if stdin.contains("docker \"$1\" inspect") && args.contains(&"container") => {
+            ok(r#"{"Name":"/web","State":{"Status":"running"},"Config":{"Image":"nginx:1.29"}}"#)
+        }
+        _ if stdin.contains("docker \"$1\" inspect") => {
+            ok(r#"{"Name":"pgdata","Driver":"local","Mountpoint":"/var/lib/docker/volumes/pgdata/_data"}
+--- containers ---
+{"Id":"f482b7ac","Name":"/web","State":{"Status":"running"},"Mounts":[{"Type":"volume","Name":"pgdata","Destination":"/data","RW":true}]}
+"#)
+        }
+        _ => docker_answer(args, stdin),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "scratch, 954 MB, No container");
+    (harness, calls)
+}
+
+#[test]
+fn several_things_are_chosen_in_the_table_and_removed_together() {
+    let (mut harness, calls) = docker_page();
+    assert!(harness.query_by_label("Choose pgdata").is_none());
+    harness.get_by_label("Choose scratch").click();
+    harness.run_steps(2);
+    harness.get_by_label("Remove 1 Chosen Volume...");
+    harness.get_by_label("Choose olddata").click();
+    harness.run_steps(2);
+    harness.get_by_label("Remove 2 Chosen Volumes...").click();
+    wait_for(&mut harness, "2 of 2 chosen");
+    harness.get_by_label("Remove").click();
+    wait(&mut harness, "the command", |_| {
+        called(&calls, "--distribution Ubuntu --user root --exec sh -s -- volume olddata scratch")
+    });
+}
+
+#[test]
+fn the_docker_page_is_filtered_by_words_and_use() {
+    let (mut harness, _) = docker_page();
+    harness.get_by_label("Choose scratch").click();
+    harness.get_by_role_and_label(TextInput, "Filter").focus();
+    harness.run_steps(2);
+    harness.get_by_role_and_label(TextInput, "Filter").type_text("OLD");
+    harness.run_steps(3);
+    assert!(harness.query_by_label("olddata, 1.9 GB, No container").is_some());
+    assert!(harness.query_by_label("scratch, 954 MB, No container").is_none());
+    assert!(harness.query_by_label("web, Up 5 minutes").is_none());
+    // What cannot be seen is not removed either.
+    assert!(harness.query_by_label("Remove 1 Chosen Volume...").is_none());
+    harness.get_by_label("Remove Unused Volumes...").click();
+    wait_for(&mut harness, "0 of 1 chosen");
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(3);
+
+    harness.get_by_label("Clear the filter").click();
+    harness.run_steps(3);
+    harness.get_by_label("Show").click();
+    harness.run_steps(5);
+    harness.get_by_label("Only in use").click();
+    harness.run_steps(5);
+    assert!(harness.query_by_label("web, Up 5 minutes").is_some());
+    assert!(harness.query_by_label("job, Exited (3) 2 hours ago").is_none());
+    assert!(harness.query_by_label("olddata, 1.9 GB, No container").is_none());
+}
+
+#[test]
+fn a_click_on_a_row_shows_what_uses_it() {
+    let (mut harness, _) = docker_page();
+    harness.get_by_label("pgdata, 4.7 GB, web").click();
+    wait_for(&mut harness, "/var/lib/docker/volumes/pgdata/_data");
+    wait_for(&mut harness, "at /data");
+    // From there to the container, and to its logs.
+    harness.get_by_label("Details of web").click();
+    wait_for(&mut harness, "1.2kB / 3MB");
+    harness.get_by_label("Show Logs").click();
+    wait_for(&mut harness, "id f482b7ac");
+}
+
+#[test]
+fn an_unused_volume_is_removed_from_its_details() {
+    let (mut harness, calls) = docker_page();
+    harness.get_by_label("scratch, 954 MB, No container").click();
+    wait_for(&mut harness, "Volume in Ubuntu: 954 MB");
+    harness.get_by_label("Remove...").click();
+    wait_for(&mut harness, "Cancel");
+    // Reading the details has the same command line, only with another script.
+    let count =
+        |calls: &Calls| calls.lock().unwrap().iter().filter(|call| call.ends_with("sh -s -- volume scratch")).count();
+    assert_eq!(count(&calls), 1);
+    harness.get_by_label("Remove").click();
+    wait(&mut harness, "the command", |_| count(&calls) == 2);
 }

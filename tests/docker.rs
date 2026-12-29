@@ -209,3 +209,65 @@ if [ "$3" = used ]; then printf 'in use\nby web\n' >&2; exit 1; fi
     );
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+const USERS: &str = r#"--- containers ---
+{"Id":"f482b7ac","Name":"/shop-db-1","Image":"sha256:85","State":{"Status":"running","ExitCode":0},"Mounts":[{"Type":"bind","Source":"/srv","Destination":"/host","RW":false},{"Type":"volume","Name":"shop_data","Source":"/var/lib/docker/volumes/shop_data/_data","Destination":"/var/lib/data","RW":true}],"Networks":{"shop_default":{"IPAddress":"172.18.0.2"}},"Labels":{"com.docker.compose.project":"shop","com.docker.compose.service":"db"}}
+{"Id":"3f6781ef","Name":"/job","Image":"sha256:11","State":{"Status":"exited","ExitCode":3},"Mounts":[],"Networks":{"none":{"IPAddress":""}},"Labels":null}
+"#;
+
+/// The name of a container, its state, and where it has the thing.
+type User = (String, String, String);
+
+/// What Docker says about one thing, before the containers.
+fn details(thing: Thing, id: &str, inspected: &str) -> (Vec<(String, String)>, Vec<User>) {
+    let answer = format!("{inspected}\n{}", if thing == Thing::Container { "" } else { USERS });
+    let details = docker(answer.leak()).docker_details("Ubuntu", thing, id).unwrap();
+    let users = details.users.into_iter().map(|user| (user.name, user.state, user.place)).collect();
+    (details.facts, users)
+}
+
+fn fact<'a>(facts: &'a [(String, String)], title: &str) -> &'a str {
+    facts.iter().find(|(name, _)| name == title).map_or("nothing", |(_, value)| value)
+}
+
+#[test]
+fn a_container_says_where_it_belongs_and_what_it_uses() {
+    let inspected = r#"{"Id":"9dc8933505a6","Created":"2026-12-29T11:44:07.60970019Z","Path":"/nothing","Args":["--flag"],"State":{"Status":"exited","Running":false,"ExitCode":127,"Error":"no such file","StartedAt":"2026-12-29T11:45:00Z","FinishedAt":"0001-01-01T00:00:00Z"},"Image":"sha256:85","Name":"/shop-db-1","HostConfig":{"RestartPolicy":{"Name":"unless-stopped"},"PortBindings":{}},"Mounts":[{"Type":"bind","Source":"/tmp","Destination":"/host","RW":false},{"Type":"volume","Name":"shop_data","Source":"/x","Destination":"/var/lib/data","RW":true}],"NetworkSettings":{"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"}],"443/tcp":null},"Networks":{"shop_default":{"IPAddress":"172.18.0.2"},"none":{"IPAddress":""}}},"Config":{"Env":["PASSWORD=secret"],"Image":"demo/app:1.0","Labels":{"com.docker.compose.project":"shop","com.docker.compose.project.working_dir":"/home/dev/shop","com.docker.compose.service":"db"}}}"#;
+    let (facts, users) = details(Thing::Container, "9dc8933505a6", inspected);
+    assert_eq!(fact(&facts, "State"), "exited, exit code 127: no such file");
+    assert_eq!(fact(&facts, "Project"), "shop, service db, in /home/dev/shop");
+    assert_eq!(fact(&facts, "Image"), "demo/app:1.0");
+    assert_eq!(fact(&facts, "Command"), "/nothing --flag");
+    assert_eq!(fact(&facts, "Volumes"), "shop_data at /var/lib/data");
+    assert_eq!(fact(&facts, "Folders"), "/tmp at /host, read only");
+    assert_eq!(fact(&facts, "Networks"), "shop_default, 172.18.0.2\nnone");
+    assert_eq!(fact(&facts, "Ports"), "0.0.0.0:8080 to 80/tcp\n443/tcp, only inside Docker");
+    assert_eq!(fact(&facts, "Restarts"), "unless-stopped");
+    assert_eq!(fact(&facts, "Started"), "2026-12-29 11:45 UTC");
+    assert_eq!(fact(&facts, "Ended"), "nothing");
+    assert!(users.is_empty());
+    // It can hold passwords.
+    assert!(!facts.iter().any(|(_, value)| value.contains("secret")));
+}
+
+#[test]
+fn images_volumes_and_networks_say_which_containers_use_them() {
+    let image = r#"{"Id":"sha256:85","RepoTags":["demo/app:1.0","demo/app:2.0"],"Created":"2026-12-29T10:58:18.024484236Z","Config":{"Cmd":["serve"],"Entrypoint":["/app"],"ExposedPorts":{"80/tcp":{}}},"Architecture":"amd64","Os":"linux","Size":3785704}"#;
+    let (facts, users) = details(Thing::Image, "sha256:85", image);
+    assert_eq!(fact(&facts, "Names"), "demo/app:1.0\ndemo/app:2.0");
+    assert_eq!((fact(&facts, "Command"), fact(&facts, "System")), ("/app serve", "linux/amd64"));
+    let shop = |place: &str| [("shop-db-1".to_string(), "running".to_string(), place.to_string())];
+    assert_eq!(users, shop("service db of project shop"));
+
+    let volume = r#"{"CreatedAt":"2026-12-29T11:44:07Z","Driver":"local","Labels":{"com.docker.compose.project":"shop"},"Mountpoint":"/var/lib/docker/volumes/shop_data/_data","Name":"shop_data","Options":null,"Scope":"local"}"#;
+    let (facts, users) = details(Thing::Volume, "shop_data", volume);
+    assert_eq!(fact(&facts, "Project"), "shop");
+    assert_eq!(fact(&facts, "Folder"), "/var/lib/docker/volumes/shop_data/_data");
+    assert_eq!(users, shop("at /var/lib/data, service db of project shop"));
+
+    let network = r#"{"Name":"shop_default","Id":"12aa","Created":"2026-12-29T09:56:18.126332392Z","Scope":"local","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]},"Internal":true,"Labels":{}}"#;
+    let (facts, users) = details(Thing::Network, "shop_default", network);
+    assert_eq!(fact(&facts, "Addresses"), "172.18.0.0/16, gateway 172.18.0.1");
+    assert_eq!(fact(&facts, "Internet"), "No, it is internal");
+    assert_eq!(users, shop("172.18.0.2, service db of project shop"));
+}
