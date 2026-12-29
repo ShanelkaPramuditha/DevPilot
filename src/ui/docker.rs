@@ -65,6 +65,12 @@ impl App {
             return;
         };
 
+        // A script would start a distribution again that is just being stopped. When a task ends, this
+        // is due again.
+        if self.busy.is_some() {
+            return;
+        }
+
         if matches!(self.docker.state, Some(Ok(State::Ready(_)))) && self.docker.sizes_due && !self.docker.measuring {
             (self.docker.sizes_due, self.docker.measuring) = (false, true);
             let distro = distro.clone();
@@ -133,7 +139,7 @@ impl App {
         let mut request = None;
         let mut logs = None;
         match &self.docker.state {
-            None => widgets::placeholder(ui, "", "Asking Docker...", ""),
+            None => widgets::placeholder(ui, "", "Asking Docker...", self.busy.as_deref().unwrap_or("")),
             Some(Err(error)) => widgets::placeholder(ui, icons::WARNING, "Docker could not be read", error),
             Some(Ok(State::Stopped)) => {
                 let text = "Start it to see its containers. DevPilot does not do that just to look.";
@@ -435,7 +441,7 @@ impl LogsDialog {
     }
 
     fn read_when_due(&mut self, app: &App, ctx: &egui::Context) {
-        if self.reading || ctx.input(|input| input.viewport().minimized == Some(true)) {
+        if self.reading || app.busy.is_some() || ctx.input(|input| input.viewport().minimized == Some(true)) {
             return;
         }
         let now = Instant::now();

@@ -7,10 +7,17 @@ use serde_json::Value;
 use crate::wsl::Wsl;
 
 /// Before each script: a Docker in rootless mode listens in a folder of its user, not where root looks.
-const FIND: &str = r#"
+/// Its installer also puts the program in the bin folder of that user.
+pub const FIND: &str = r#"
 if [ ! -S /var/run/docker.sock ]; then
     for socket in /run/user/*/docker.sock; do
-        if [ -S "$socket" ]; then export DOCKER_HOST="unix://$socket"; break; fi
+        if [ -S "$socket" ]; then
+            export DOCKER_HOST="unix://$socket"
+            home=$(getent passwd "$(basename "${socket%/docker.sock}")" | cut -d: -f6)
+            # Last, so that nothing else in it replaces a program of the system.
+            if [ -n "$home" ]; then PATH="$PATH:$home/bin"; fi
+            break
+        fi
     done
 fi
 "#;

@@ -1156,3 +1156,36 @@ fn the_docker_page_keeps_its_distribution_while_wsl_does_not_answer() {
     wait(&mut harness, "the next read", |_| calls.lock().unwrap().iter().any(|call| call.contains("--distribution")));
     assert!(!calls.lock().unwrap().iter().any(|call| call.contains("--distribution Ubuntu")));
 }
+
+#[test]
+fn docker_is_not_asked_while_a_distribution_is_being_stopped() {
+    let release = Arc::new(AtomicBool::new(false));
+    let released = release.clone();
+    let (mut harness, calls) = app(move |args, stdin| {
+        while args[0] == "--terminate" && !released.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        docker_answer(args, stdin)
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "pgdata, 4.7 GB, web");
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run_steps(3);
+    harness.get_by_role(TextInput).type_text("stopubuntu");
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    wait(&mut harness, "the stop", |_| called(&calls, "--terminate Ubuntu"));
+    calls.lock().unwrap().clear();
+    harness.key_press(Key::F5);
+    for _ in 0..10 {
+        thread::sleep(Duration::from_millis(10));
+        harness.step();
+    }
+    let during = calls.lock().unwrap().iter().any(|call| call.contains("--distribution"));
+    release.store(true, Ordering::Relaxed);
+    assert!(!during);
+    // It goes on when that is done.
+    wait(&mut harness, "the next read", |_| calls.lock().unwrap().iter().any(|call| call.contains("--distribution")));
+}
