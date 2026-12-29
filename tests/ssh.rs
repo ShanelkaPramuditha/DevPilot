@@ -130,7 +130,8 @@ fn a_host_form_is_checked() {
     let error = |patterns: &str, values| edit(patterns, values).check(&["web"]).unwrap_err();
     assert!(edit("db", ["db.local", "me", "65535", "", "", ""]).check(&["web"]).is_ok());
     assert!(error(" ", [""; 6]).contains("host name"));
-    assert!(error("db", ["a#b", "", "", "", "", ""]).contains("quotes"));
+    assert!(error("db", ["a\"b", "", "", "", "", ""]).contains("quotes"));
+    assert!(error("db #2", [""; 6]).contains("comment"));
     assert!(error("db", ["a b", "", "", "", "", ""]).contains("spaces"));
     for port in ["0", "65536", "+22", "ssh"] {
         assert!(error("db", ["", "", port, "", "", ""]).contains("Port"), "{port}");
@@ -224,4 +225,48 @@ fn cmd_reads_the_quotes_around_paths() {
     let args =
         keys::add_to_agent_arguments(Path::new(r"C:\OpenSSH\ssh-add.exe"), Path::new(r"C:\Users\Jo Doe\.ssh\id_rsa"));
     assert_eq!(args, r#"/s /c ""C:\OpenSSH\ssh-add.exe" "C:\Users\Jo Doe\.ssh\id_rsa" & pause""#);
+}
+
+#[test]
+fn comments_after_values_are_not_part_of_them() {
+    let text =
+        "Host web # office\n    HostName 10.0.0.1  # room 2\n    IdentityFile \"C:\\a # b\\key\"\n    User x#y\n";
+    let mut document = Document::parse(text);
+    let host = document.hosts().remove(0);
+    assert_eq!(host.patterns, "web");
+    let values = host.values.each_ref().map(|value| value.as_deref());
+    assert_eq!(values, [Some("10.0.0.1"), Some("x#y"), None, Some("C:\\a # b\\key"), None, None]);
+
+    let mut changed = Edit::of(&host);
+    (changed.values[1], changed.values[3]) = ("dev".into(), "~/.ssh/key".into());
+    changed.values[0] = "10.0.0.2".into();
+    changed.check(&[]).unwrap();
+    document.update(0, &changed);
+    let expected = "Host web # office\n    HostName 10.0.0.2 # room 2\n    IdentityFile ~/.ssh/key\n    User dev\n";
+    assert_eq!(document.to_string(), expected);
+}
+
+#[test]
+fn a_new_key_gets_a_name_without_any_files() {
+    let folder = std::env::temp_dir().join(format!("devpilot-free-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("id_ed25519.pub"), "").unwrap();
+    fs::write(folder.join("id_rsa"), "").unwrap();
+    let names = [false, true].map(|rsa| keys::free_name(&folder, rsa));
+    fs::remove_dir_all(folder).unwrap();
+    assert_eq!(names, ["id_ed25519_2", "id_rsa_2"]);
+}
+
+#[test]
+fn a_failed_connection_can_be_read() {
+    let client = Path::new(r"C:\Windows\System32\OpenSSH\ssh.exe");
+    let args = |all: &[&str]| all.iter().map(Into::into).collect::<Vec<_>>();
+    assert_eq!(
+        ssh::connect_arguments(client, &args(&["-F", r"C:\My Files\config", "a&b"])).unwrap(),
+        r#"/s /c ""C:\Windows\System32\OpenSSH\ssh.exe" "-F" "C:\My Files\config" "a&b" & if errorlevel 255 pause""#
+    );
+    // These could run something else.
+    for alias in [r#"a" & calc & ""#, "%PATH%", "a\nb", r"a\"] {
+        assert_eq!(ssh::connect_arguments(client, &args(&[alias])), None, "{alias}");
+    }
 }

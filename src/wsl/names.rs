@@ -24,6 +24,15 @@ pub fn validate_new<'a>(name: &str, existing: impl IntoIterator<Item = &'a str>)
     Ok(())
 }
 
+/// The name to suggest for a backup file: Ubuntu-24.04.tar.gz → Ubuntu-24.04
+pub fn of_backup(mut file: &str) -> &str {
+    let is_known = |extension: &str| ["tar", "gz", "xz", "vhdx"].iter().any(|e| e.eq_ignore_ascii_case(extension));
+    while let Some((name, _)) = file.rsplit_once('.').filter(|(_, extension)| is_known(extension)) {
+        file = name;
+    }
+    file
+}
+
 /// A free name for a copy: Ubuntu → Ubuntu-copy, Ubuntu-copy-2...
 pub fn suggest_copy(original: &str, existing: &[&str]) -> String {
     let free = |name: &String| !existing.iter().any(|taken| taken.eq_ignore_ascii_case(name));

@@ -63,6 +63,19 @@ fn text(path: &Path) -> Result<&str, String> {
     path.to_str().ok_or_else(|| format!("{} contains characters that WSL cannot use.", path.display()))
 }
 
+/// Does something with a folder, which is made when it is missing. When that fails, a folder that was
+/// made for it goes away again.
+fn with_folder(folder: &Path, task: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let is_new = !folder.exists();
+    std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+    let result = task();
+    if result.is_err() && is_new {
+        // Only an empty folder can be removed this way; WSL may have left something in it.
+        let _ = std::fs::remove_dir(folder);
+    }
+    result
+}
+
 impl Wsl {
     pub fn export(&self, distro: &str, file: &Path) -> Result<(), String> {
         let args = ["--export", distro, text(file)?, "--vhd"];
@@ -70,9 +83,8 @@ impl Wsl {
     }
 
     pub fn import(&self, name: &str, location: &Path, file: &Path) -> Result<(), String> {
-        std::fs::create_dir_all(location).map_err(|error| format!("{}: {error}", location.display()))?;
         let args = ["--import", name, text(location)?, text(file)?, "--vhd"];
-        self.command(if is_disk_image(file) { &args } else { &args[..4] })
+        with_folder(location, || self.command(if is_disk_image(file) { &args } else { &args[..4] }))
     }
 
     /// Copies a distribution: exports it to a temporary file and imports that. The copy logs in as
@@ -131,8 +143,9 @@ impl Wsl {
     }
 
     pub fn move_to(&self, distro: &str, folder: &Path) -> Result<(), String> {
-        std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
-        self.stop(distro)?;
-        self.command(&["--manage", distro, "--move", text(folder)?])
+        with_folder(folder, || {
+            self.stop(distro)?;
+            self.command(&["--manage", distro, "--move", text(folder)?])
+        })
     }
 }

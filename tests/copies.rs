@@ -106,3 +106,33 @@ fn a_clone_is_not_kept_in_the_folder_of_a_store_app() {
     let original = Distro { location: Some(folder.to_string_lossy().into_owned()), ..Default::default() };
     assert_eq!(ClonePlan::new(&original, "copy").location, data.join("wsl").join("copy"));
 }
+
+#[test]
+fn a_backup_suggests_its_whole_name() {
+    for (file, name) in [
+        ("Ubuntu-24.04.tar", "Ubuntu-24.04"),
+        ("Ubuntu-24.04.tar.gz", "Ubuntu-24.04"),
+        ("Debian.TAR.XZ", "Debian"),
+        ("openSUSE-Leap-15.6.vhdx", "openSUSE-Leap-15.6"),
+        ("backup", "backup"),
+    ] {
+        assert_eq!(names::of_backup(file), name, "{file}");
+    }
+}
+
+#[test]
+fn a_failed_import_or_move_leaves_no_new_folder() {
+    let (_, _, root) = plan("left");
+    let (new, own) = (root.join("new"), root.join("own"));
+    std::fs::create_dir_all(&own).unwrap();
+    let (wsl, _) = wsl(|args, _| if args[0] == "--terminate" { ok("") } else { failed("The file is damaged.") });
+
+    // A folder that was there already is the user's own.
+    for (folder, stays) in [(&new, false), (&own, true)] {
+        assert!(wsl.import("Copy", folder, Path::new("backup.tar")).is_err());
+        assert_eq!(folder.exists(), stays, "import to {}", folder.display());
+        assert!(wsl.move_to("Copy", folder).is_err());
+        assert_eq!(folder.exists(), stays, "move to {}", folder.display());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

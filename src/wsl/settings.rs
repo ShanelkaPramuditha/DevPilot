@@ -207,7 +207,7 @@ pub fn shared() -> Vec<Definition> {
                 "60000",
                 Number,
                 "",
-                "Milliseconds the VM stays on with nothing running before it shuts down.",
+                "Milliseconds the VM stays on with nothing running before it shuts down. -1 keeps it on.",
             ),
         ],
     );
@@ -313,7 +313,11 @@ impl Config {
     }
 
     fn load_values(&mut self) {
-        let value = |d: &Definition| self.document.get(d.section, d.key).unwrap_or_default().to_string();
+        let value = |d: &Definition| {
+            let saved = self.document.get(d.section, d.key).unwrap_or_default();
+            let text = Some(d.kind).filter(|kind| *kind == Kind::Text).and_then(|_| read_text(saved));
+            text.unwrap_or_else(|| saved.into())
+        };
         self.values = self.definitions.iter().map(value).collect();
     }
 
@@ -332,17 +336,30 @@ impl Config {
         let mut problems = Vec::new();
         for (definition, value) in self.definitions.iter().zip(&self.values) {
             let value = value.trim();
-            let saved = self.document.get(definition.section, definition.key);
-            // A wrong value that was already in the file is kept and is not the user's mistake.
-            if value == saved.unwrap_or_default() && !(definition.kind == Kind::Size && is_zero(value)) {
+            let saved = self.document.get(definition.section, definition.key).unwrap_or_default();
+            // A wrong value that was already in the file is kept and is not the user's mistake, except
+            // for the ones that earlier versions of DevPilot wrote.
+            let unchanged = match definition.kind {
+                Kind::Size => {
+                    let wrong = |size: String| size == "0" || value.contains('.');
+                    value == saved && !normalize_size(value).is_some_and(wrong)
+                }
+                Kind::Text => match read_text(saved) {
+                    Some(text) => value == text,
+                    None => value == saved && !saved.contains('\\'),
+                },
+                _ => value == saved,
+            };
+            if unchanged {
                 continue;
             }
 
             let checked = match definition.kind {
                 _ if value.is_empty() => Ok(String::new()),
                 Kind::Size => normalize_size(value).ok_or("enter a size such as 4GB or 512MB."),
-                Kind::Number if value.parse::<i32>().is_ok_and(|n| n >= 0) => Ok(value.into()),
+                Kind::Number if value.parse::<i32>().is_ok() => Ok(value.into()),
                 Kind::Number => Err("enter a whole number."),
+                Kind::Text => Ok(write_text(value)),
                 _ => Ok(value.into()),
             };
             match checked {
@@ -363,15 +380,39 @@ impl Config {
     }
 }
 
-fn is_zero(size: &str) -> bool {
-    normalize_size(size).as_deref() == Some("0")
+/// A text from a config file as it was meant: there, a backslash marks a backslash or quote as part
+/// of the text. `None` when it is not written that way.
+fn read_text(saved: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut chars = saved.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => text.push(chars.next().filter(|next| matches!(next, '\\' | '"'))?),
+            '"' => return None,
+            _ => text.push(c),
+        }
+    }
+    Some(text)
+}
+
+/// A text the way WSL reads it. It ignores the whole line when a backslash is not doubled, and starts
+/// a comment at each "#" outside quotes. What was typed in that form already is not changed twice.
+fn write_text(typed: &str) -> String {
+    let inner = typed.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
+    let (typed, meant) = match inner.and_then(read_text) {
+        Some(meant) => (inner.unwrap_or(typed), Some(meant)),
+        None => (typed, read_text(typed)),
+    };
+    let text = meant.unwrap_or_else(|| typed.into()).replace('\\', r"\\").replace('"', "\\\"");
+    if text.contains('#') { format!("\"{text}\"") } else { text }
 }
 
 /// Nobody means this many gigabytes, so a number without a unit is bytes from here on.
 const SMALLEST_BYTE_COUNT: f64 = 1048576.0;
 
 /// A size in WSL's form: "4", "4 gb" → "4GB". A small number means gigabytes; a large one is a
-/// byte count, as WSL reads it. Zero has no unit, because WSL rejects "0GB".
+/// byte count, as WSL reads it. WSL rejects "0GB", so zero has no unit, and "1.5GB", which is written
+/// as "1536MB".
 pub fn normalize_size(input: &str) -> Option<String> {
     let input = input.trim();
     let split = input.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(input.len());
@@ -387,7 +428,20 @@ pub fn normalize_size(input: &str) -> Option<String> {
         "B" => "B",
         _ => return None,
     };
-    Some(if amount == 0.0 { "0".into() } else { format!("{number}{unit}") })
+    if amount == 0.0 {
+        return Some("0".into());
+    }
+    if amount.fract() == 0.0 {
+        return Some(format!("{}{unit}", number.split('.').next().unwrap_or(number)));
+    }
+    let smaller = match unit {
+        "TB" => "GB",
+        "GB" => "MB",
+        "MB" => "KB",
+        "KB" => "B",
+        _ => return None,
+    };
+    Some(format!("{}{smaller}", (amount * 1024.0).round()))
 }
 
 /// The people who can log in to a distribution, and the one it starts as.

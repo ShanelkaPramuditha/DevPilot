@@ -22,7 +22,10 @@ fn sizes_are_written_the_way_wsl_reads_them() {
         ("4 GB", "4GB"),
         ("512MB", "512MB"),
         ("512m", "512MB"),
-        ("1.5GB", "1.5GB"),
+        // WSL only reads whole numbers.
+        ("1.5GB", "1536MB"),
+        ("0.5", "512MB"),
+        ("1.5 tb", "1536GB"),
         ("1TB", "1TB"),
         // Without a unit WSL reads bytes, so a large number is not gigabytes.
         ("8589934592", "8589934592"),
@@ -42,7 +45,7 @@ fn sizes_are_written_the_way_wsl_reads_them() {
 
 #[test]
 fn saving_leaves_untouched_values_alone() {
-    let text = "[wsl2]\nmemory=8g # laptop\nswap=broken\nvmIdleTimeout=never\nunknown=1\n";
+    let text = "[wsl2]\nmemory=8g # laptop\nswap=not.right\nvmIdleTimeout=never\nunknown=1\n";
     let mut config = shared(text);
     assert!(config.apply().is_empty());
     assert!(!config.changed());
@@ -57,7 +60,7 @@ fn saving_leaves_untouched_values_alone() {
 fn wrong_values_are_reported_and_not_saved() {
     let mut config = shared("[wsl2]\nmemory=8GB\n");
     put(&mut config, "memory", "lots");
-    put(&mut config, "vmIdleTimeout", "-1");
+    put(&mut config, "vmIdleTimeout", "soon");
     let problems = config.apply();
     assert_eq!(problems.len(), 2, "{problems:?}");
     assert!(problems[0].starts_with("Memory limit"));
@@ -99,4 +102,44 @@ fn the_shared_file_is_saved_with_a_backup() {
     std::fs::write(&path, b"[wsl2]\n# caf\xE9\n").unwrap();
     assert!(settings::read_shared(&path).is_err());
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// WSL ignores a value with a backslash that is not doubled, and reads quotes and "#" as its own.
+#[test]
+fn texts_are_written_the_way_wsl_reads_them() {
+    for (typed, line) in [
+        (r"D:\Temp\swap.vhdx", r"swapFile=D:\\Temp\\swap.vhdx"),
+        // As Microsoft's page tells to write it.
+        (r"D:\\Temp\\swap.vhdx", r"swapFile=D:\\Temp\\swap.vhdx"),
+        (r#""D:\\My Files\\swap.vhdx""#, r"swapFile=D:\\My Files\\swap.vhdx"),
+        (r"\\server\share\swap.vhdx", r"swapFile=\\\\server\\share\\swap.vhdx"),
+        (r#"sh -c "a # b""#, r#"swapFile="sh -c \"a # b\"""#),
+    ] {
+        let mut config = shared("");
+        put(&mut config, "swapFile", typed);
+        assert!(config.apply().is_empty());
+        assert_eq!(config.text(), format!("[wsl2]\n{line}\n"));
+
+        // It is shown as it was meant, and saving it again changes nothing.
+        let mut again = shared(&config.text());
+        let index = again.definitions.iter().position(|d| d.key == "swapFile").unwrap();
+        let meant = typed.trim_matches(|c| c == '"' && !typed.starts_with("sh"));
+        let meant =
+            if typed.starts_with("D:") || typed.starts_with('"') { meant.replace(r"\\", r"\") } else { meant.into() };
+        assert_eq!(again.values[index], meant);
+        assert!(again.apply().is_empty() && !again.changed(), "{}", again.text());
+    }
+
+    // Written by an earlier DevPilot.
+    let mut config = shared("[wsl2]\nswapFile=C:\\temp\\swap.vhdx\nmemory=1.5GB\n");
+    assert!(config.apply().is_empty());
+    assert_eq!(config.text(), "[wsl2]\nswapFile=C:\\\\temp\\\\swap.vhdx\nmemory=1536MB\n");
+}
+
+#[test]
+fn the_vm_can_be_kept_on() {
+    let mut config = shared("");
+    put(&mut config, "vmIdleTimeout", "-1");
+    assert!(config.apply().is_empty());
+    assert_eq!(config.text(), "[wsl2]\nvmIdleTimeout=-1\n");
 }

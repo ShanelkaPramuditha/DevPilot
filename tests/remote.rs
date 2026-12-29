@@ -147,3 +147,35 @@ fn only_an_ssh_server_answers_the_probe() {
     assert_eq!(probe(b"SSH-2.0-OpenSSH_10.2\r\n").as_deref(), Some("SSH-2.0-OpenSSH_10.2"));
     assert_eq!(probe(b"HTTP/1.1 400 Bad Request\r\n"), None);
 }
+
+/// openSUSE has its main file in /usr/etc, which reads the folder in /etc too.
+#[cfg(unix)]
+#[test]
+fn the_ssh_setup_works_without_a_config_file_in_etc() {
+    let root = std::env::temp_dir().join(format!("devpilot-sshd-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("etc/ssh")).unwrap();
+    let script = remote::ssh_setup_script("zypper").unwrap();
+    // Only the part that writes the configuration.
+    let start = script.find("mkdir -p /etc/ssh").unwrap();
+    let end = script.find("ssh-keygen -A").unwrap();
+    let script = script[start..end].replace("/etc/ssh", &format!("{}/etc/ssh", root.display()));
+    let output = devpilot::process::run("sh".as_ref(), &["-s"], Some(&format!("set -e\n{script}")), None).unwrap();
+    let written = std::fs::read_to_string(root.join("etc/ssh/sshd_config.d/10-devpilot.conf")).unwrap_or_default();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(output.succeeded() && written.contains("Port 2022"), "{}", output.stderr);
+}
+
+/// The window closes with the script, so nobody could read what went wrong.
+#[cfg(unix)]
+#[test]
+fn a_failed_tailscale_setup_waits_before_its_window_closes() {
+    // Everything it calls is replaced by something harmless; signing in fails.
+    let fakes = "curl() { :; }\ntailscaled() { :; }\npgrep() { :; }\nsystemctl() { :; }\nmkdir() { :; }\nsleep() { :; }\n\
+                 tailscale() { echo 'cannot sign in'; return 3; }\n";
+    let script = format!("{fakes}{}", remote::tailscale_script("none"));
+    let args = ["-c", script.as_str(), "sh", "pc"];
+    let output = devpilot::process::run("sh".as_ref(), &args, Some("\n"), None).unwrap();
+    assert_eq!(output.code, Some(3));
+    let (_, after) = output.stdout.split_once("cannot sign in").unwrap();
+    assert!(after.contains("Press Enter to close this window."), "{}", output.stdout);
+}

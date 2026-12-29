@@ -236,8 +236,9 @@ impl App {
             self.settings.keep_running.push(distro.clone());
         }
         self.save_settings();
-        if keep && self.distros().iter().any(|d| d.name == distro && !d.running) {
-            let done = format!("{distro} is running");
+        // Also when it runs already: without a program in it, WSL stops it after a few seconds.
+        if keep {
+            let done = format!("{distro} is kept running");
             self.change(ctx, format!("Starting {distro}..."), done, move |wsl| wsl.start(&distro));
         }
     }
@@ -403,6 +404,7 @@ fn ssh_step(ui: &mut Ui, access: &Access, step: &mut Option<Step>) {
     let (color, state) = match status.ssh_port {
         _ if !status.ssh_installed => (colors.muted, "Not set up".into()),
         _ if !status.ssh_running => (colors.warning, "Installed, but not running".into()),
+        None => (colors.warning, "Running, but its port could not be read. Repair it if nobody can connect.".into()),
         Some(port) if port != SSH_PORT => (
             colors.warning,
             format!("Running on port {port}. Repair it to use port {SSH_PORT}, which DevPilot expects."),

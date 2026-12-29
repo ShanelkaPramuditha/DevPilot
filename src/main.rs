@@ -32,6 +32,7 @@ fn main() {
         return;
     }
 
+    platform::remove_old_startup_entry();
     let path = preferences::default_path();
     let settings = Preferences::load(path.as_deref());
     let by_windows = std::env::args().any(|arg| arg.eq_ignore_ascii_case(platform::STARTED_BY_WINDOWS));

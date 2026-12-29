@@ -222,3 +222,46 @@ fn docker_is_removed_also_without_its_optional_packages() {
     assert!(script.contains("apt-get remove -y docker-compose-v2 || echo"), "{script}");
     assert!(script.contains("\napt-get remove -y docker.io\n"), "{script}");
 }
+
+/// winget lines its columns up by width on screen, where these characters take two places.
+#[test]
+fn a_program_with_a_wide_name_does_not_end_the_table() {
+    let table = "Name        Id              Version Available Source
+----------------------------------------------------
+微信输入法  Tencent.WeType  1.0     1.1       winget
+Git         Git.Git         2.54.0  2.55.0    winget
+2 upgrades available.
+";
+    assert_eq!(winget::parse_upgrades(table), versions(&[("Git.Git", "2.55.0"), ("Tencent.WeType", "1.1")]));
+}
+
+#[test]
+fn the_newest_edition_is_shown() {
+    let installed = versions(&[("Python.Python.3.9", "3.9.1"), ("Python.Python.3.12", "3.12.1")]);
+    let status = winget::status_of(tool("python"), &installed, &versions(&[]));
+    assert_eq!(status.package.as_deref(), Some("Python.Python.3.12"));
+}
+
+/// Docker Desktop puts a "docker" for Windows in PATH, which only explains how to turn on its WSL integration.
+#[cfg(unix)]
+#[test]
+fn a_program_of_windows_is_not_installed_in_the_distribution() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("devpilot-path-{}", std::process::id()));
+    let folder = root.join("Program Files/Docker/Docker/resources/bin");
+    std::fs::create_dir_all(&folder).unwrap();
+    // A name no real program has, because this PC can have docker.
+    let program = folder.join("docker-of-windows");
+    std::fs::write(&program, "#!/bin/sh\necho 'could not be found in this WSL 2 distro. 2.0'\n").unwrap();
+    std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+    let script = linux::status_script().replace("check docker docker ", "check docker docker-of-windows ");
+    let script = format!("PATH=\"$PATH:{}\"\n{script}", folder.display());
+    let output = process::run("sh".as_ref(), &["-s"], Some(&script), None).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(!output.stdout.contains("tool|docker|"), "{}", output.stdout);
+}
+
+#[test]
+fn a_doubled_carriage_return_does_not_lose_the_line() {
+    assert_eq!(split("first\r\r\nsecond\r\n"), ["first", "second"]);
+}

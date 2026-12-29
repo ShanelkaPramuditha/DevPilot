@@ -2,13 +2,15 @@
 
 mod support;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use devpilot::preferences::Preferences;
+use devpilot::preferences::{Preferences, StartupWindow};
 use devpilot::ui::App;
 use eframe::egui::accesskit::Role::{CheckBox, TextInput};
+use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Key, Modifiers, Vec2, ViewportEvent, ViewportId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -496,3 +498,143 @@ fn closing_asks_first_while_something_runs() {
     harness.run_steps(3);
     assert!(harness.query_by_label("Exit DevPilot?").is_none());
 }
+
+#[test]
+fn a_distribution_that_runs_already_is_kept_running_too() {
+    let (mut harness, calls) = app(|args, stdin| match args {
+        ["--list", ..] => ok(LIST),
+        _ if stdin.contains("pgrep -x sshd") => ok("pm|apt-get\nsystemd|yes\nsshd|no\nsshrunning|no\n"),
+        _ => ok("dev\n"),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "Not set up");
+    harness.get_by_role_and_label(CheckBox, "Keep Ubuntu running").click();
+    harness.run_steps(3);
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end && !called(&calls, "--distribution Ubuntu --exec sleep infinity") {
+        thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+    assert!(called(&calls, "--distribution Ubuntu --exec sleep infinity"), "{:?}", calls.lock().unwrap());
+}
+
+#[test]
+fn remote_access_does_not_claim_a_port_it_could_not_read() {
+    let (mut harness, _) = app(|args, stdin| match args {
+        ["--list", ..] => ok(LIST),
+        _ if stdin.contains("pgrep -x sshd") => ok("pm|apt-get\nsystemd|yes\nsshd|yes\nsshrunning|yes\nsshport|\n"),
+        _ => ok("dev\n"),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "Repair and Restart");
+    assert!(harness.query_by_label_contains("Running on port 2022 ·").is_none());
+}
+
+#[test]
+fn an_open_menu_keeps_the_keyboard() {
+    let (mut harness, _) = app(|_, _| ok(LIST));
+    wait_for(&mut harness, "Ubuntu, running");
+    let selected = |h: &Harness| h.get_by_label("Ubuntu, running, WSL 2, default").accesskit_node().toggled();
+    harness.run_steps(3);
+    assert_eq!(selected(&harness), Some(Toggled::True));
+    harness.get_by_label("More actions for Ubuntu").click();
+    wait_for(&mut harness, "Restart");
+    harness.key_press(Key::ArrowDown);
+    harness.run_steps(3);
+    assert_eq!(selected(&harness), Some(Toggled::True));
+}
+
+#[test]
+fn refresh_asks_again_what_can_be_installed() {
+    const ONLINE: &str = "Install one of these:\n\nNAME      FRIENDLY NAME\nNew       New\n";
+    let (mut harness, calls) = app(|args, _| ok(if args.contains(&"--online") { ONLINE } else { LIST }));
+    let asked = |calls: &Calls| calls.lock().unwrap().iter().filter(|call| *call == "--list --online").count();
+    wait_for(&mut harness, "Debian, stopped");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num2);
+    wait_for(&mut harness, "Install New");
+    assert_eq!(asked(&calls), 1);
+    harness.key_press(Key::F5);
+    harness.run_steps(3);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(asked(&calls), 2);
+}
+
+#[test]
+fn a_duplicated_host_has_all_options() {
+    let folder = std::env::temp_dir().join(format!("devpilot-duplicate-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (config, settings) = (folder.join("config"), folder.join("settings.json"));
+    let host =
+        "    HostName 10.0.0.1\n    LocalForward 8080 localhost:80\n    IdentityFile ~/a\n    IdentityFile ~/b\n";
+    std::fs::write(&config, format!("# The web server\nHost web\n{host}\nHost *\n    User me\n")).unwrap();
+    let preferences =
+        Preferences { ssh_config: Some(config.clone()), start_page: Some("SSH".into()), ..Default::default() };
+    preferences.save(Some(&settings)).unwrap();
+
+    let (wsl, _) = wsl(|_, _| ok(LIST));
+    let mut app = App::new(wsl, Some(settings), None);
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    wait_for(&mut harness, "web");
+    choose_more(&mut harness, "web", "Duplicate...");
+    wait_for(&mut harness, "Address (HostName)");
+    harness.get_by_label("Save").click();
+    wait_for(&mut harness, "Added web-copy.");
+
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(text, format!("# The web server\nHost web\n{host}\nHost web-copy\n{host}\nHost *\n    User me\n"));
+}
+
+#[test]
+fn distributions_to_keep_running_are_kept_from_the_start() {
+    let settings = std::env::temp_dir().join(format!("devpilot-keep-{}.json", std::process::id()));
+    Preferences { keep_running: vec!["Ubuntu".into()], ..Default::default() }.save(Some(&settings)).unwrap();
+    let (wsl, calls) = wsl(|_, _| ok(LIST));
+    let mut app = App::new(wsl, Some(settings.clone()), None);
+    let mut started = false;
+    let mut harness = Harness::builder().build_ui(move |ui| {
+        if !std::mem::replace(&mut started, true) {
+            app.start(ui.ctx(), StartupWindow::Open);
+        }
+        app.show(ui);
+    });
+    // It runs already, but only as long as a program in it does.
+    wait(&mut harness, "the start", |_| called(&calls, "--distribution Ubuntu --exec sleep infinity"));
+    std::fs::remove_file(settings).unwrap();
+}
+
+#[test]
+fn a_short_message_is_seen_while_something_runs() {
+    let finish = Arc::new(AtomicBool::new(false));
+    let finished = finish.clone();
+    let (mut harness, _) = app(move |args, stdin| match args {
+        ["--terminate", ..] => {
+            while !finished.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(20));
+            }
+            ok("")
+        }
+        ["--list", ..] => ok(LIST),
+        _ if stdin.contains("pgrep -x sshd") => ok(CONNECTED),
+        _ => ok("dev\n"),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.get_by_label("Stop Ubuntu").click();
+    wait_for(&mut harness, "Stopping Ubuntu...");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "Copy ssh dev@pc");
+    harness.get_by_label("Copy ssh dev@pc").scroll_to_me();
+    harness.run_steps(5);
+    harness.get_by_label("Copy ssh dev@pc").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Copied: ssh dev@pc").is_some());
+    // Then the work is shown again.
+    wait(&mut harness, "the end of the message", |h| h.query_by_label("Copied: ssh dev@pc").is_none());
+    assert!(harness.query_by_label("Stopping Ubuntu...").is_some());
+    finish.store(true, Ordering::Relaxed);
+}
+
+const CONNECTED: &str = "pm|apt-get\nsystemd|yes\nsshd|no\nsshrunning|no\ntailscale|yes\n--- tailscale ---\n\
+                         {\"BackendState\": \"Running\", \"Self\": {\"DNSName\": \"pc.tail.ts.net.\"}}\n";

@@ -28,6 +28,8 @@ echo "systemd|$([ -d /run/systemd/system ] && echo yes || echo no)"
 check() {
     id=$1; cmd=$2; shift 2
     p=$(command -v "$cmd" 2>/dev/null)
+    # PATH has the folders of Windows too. Docker Desktop's "docker" there only says how to set it up.
+    case "$p" in /mnt/[a-z]/*|*/"Program Files"/*) p= ;; esac
     if [ -n "$p" ]; then
         v=$("$cmd" "$@" 2>&1 </dev/null | head -n 1)
         echo "tool|$id|$(readlink -f "$p")|$v"

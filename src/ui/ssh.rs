@@ -129,7 +129,7 @@ impl App {
     }
 
     pub(super) fn add_host(&mut self) {
-        self.dialog = Some(Dialog::SshHost(Box::new(HostForm::new("Add Host".into(), None, Edit::default()))));
+        self.dialog = Some(Dialog::SshHost(Box::new(HostForm::new("Add Host".into(), Target::New, Edit::default()))));
     }
 
     pub(super) fn ssh_page(&mut self, ui: &mut Ui) {
@@ -300,13 +300,14 @@ impl App {
                 });
             }
             HostAction::Edit => {
-                let form = HostForm::new(format!("Edit {}", host.patterns), Some(host.clone()), Edit::of(&host));
+                let form =
+                    HostForm::new(format!("Edit {}", host.patterns), Target::Change(host.clone()), Edit::of(&host));
                 self.dialog = Some(Dialog::SshHost(Box::new(form)));
             }
             HostAction::Duplicate => {
                 let name = host.alias().unwrap_or(&host.patterns);
                 let copy = Edit { patterns: format!("{name}-copy"), ..Edit::of(&host) };
-                let form = HostForm::new(format!("Duplicate {}", host.patterns), None, copy);
+                let form = HostForm::new(format!("Duplicate {}", host.patterns), Target::CopyOf(host), copy);
                 self.dialog = Some(Dialog::SshHost(Box::new(form)));
             }
             HostAction::Delete => {
@@ -362,17 +363,24 @@ impl App {
     }
 }
 
+/// What saving the form does.
+enum Target {
+    New,
+    Change(Host),
+    /// Adds a host with the other options of this one too.
+    CopyOf(Host),
+}
+
 pub struct HostForm {
     title: String,
-    /// The host to change; none adds a new one.
-    host: Option<Host>,
+    target: Target,
     edit: Edit,
     error: String,
 }
 
 impl HostForm {
-    fn new(title: String, host: Option<Host>, edit: Edit) -> Self {
-        Self { title, host, edit, error: String::new() }
+    fn new(title: String, target: Target, edit: Edit) -> Self {
+        Self { title, target, edit, error: String::new() }
     }
 
     pub fn show(mut self: Box<Self>, app: &mut App, ctx: &egui::Context) -> Option<Dialog> {
@@ -385,19 +393,17 @@ impl HostForm {
             Some(true) => {}
         }
 
-        let others = app
-            .ssh
-            .hosts()
-            .iter()
-            .filter(|other| !other.is_match && self.host.as_ref().is_none_or(|host| host.block != other.block));
+        let changed = if let Target::Change(host) = &self.target { Some(host.block) } else { None };
+        let others = app.ssh.hosts().iter().filter(|other| !other.is_match && changed != Some(other.block));
         let others: Vec<&str> = others.flat_map(|host| host.patterns.split_whitespace()).collect();
         let saved = self.edit.check(&others).and_then(|()| {
             let name = self.edit.patterns.trim();
-            let done = if self.host.is_some() { format!("Saved {name}.") } else { format!("Added {name}.") };
+            let done = if changed.is_some() { format!("Saved {name}.") } else { format!("Added {name}.") };
             app.change_ssh(&done, |document| {
-                match &self.host {
-                    Some(host) => document.update(document.find(host)?, &self.edit),
-                    None => document.add(&self.edit),
+                match &self.target {
+                    Target::Change(host) => document.update(document.find(host)?, &self.edit),
+                    Target::CopyOf(host) => document.duplicate(document.find(host)?, &self.edit),
+                    Target::New => document.add(&self.edit),
                 }
                 Ok(())
             })
@@ -445,7 +451,10 @@ impl HostForm {
         });
         ui.weak("Only turn this on for servers you trust: they can use your keys while you are connected.");
 
-        let other = self.host.as_ref().map(|host| host.other.as_slice()).unwrap_or_default();
+        let other = match &self.target {
+            Target::Change(host) | Target::CopyOf(host) => host.other.as_slice(),
+            Target::New => &[],
+        };
         if !other.is_empty() {
             ui.label("Other options in this host, kept as they are:");
             ScrollArea::vertical().max_height(90.0).show(ui, |ui| {

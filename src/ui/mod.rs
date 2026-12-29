@@ -489,6 +489,14 @@ impl App {
         self.distros().iter().filter(|d| !d.name.starts_with("docker-desktop"))
     }
 
+    /// Reads everything again because the user asked, also what rarely changes.
+    fn refresh_all(&mut self, ctx: &egui::Context) {
+        if self.page == Page::Available {
+            self.load_catalog(ctx);
+        }
+        self.refresh(ctx);
+    }
+
     /// Reads everything the current page shows.
     fn refresh(&mut self, ctx: &egui::Context) {
         self.list(ctx);
@@ -565,7 +573,7 @@ impl App {
         }
 
         if pressed(Modifiers::NONE, Key::F5) {
-            self.refresh(ctx);
+            self.refresh_all(ctx);
         }
         for page in Page::ALL {
             if pressed(Modifiers::COMMAND, page.key()) {
@@ -681,20 +689,17 @@ impl App {
         if self.toast.0 != self.status {
             self.toast = (self.status.clone(), Instant::now());
         }
+        // News is shown for its few seconds, and then what is still running again.
+        if !self.status.is_empty() && self.toast.1.elapsed() >= reading_time(&self.status) {
+            self.status.clear();
+        }
         let testing = self.ssh.testing();
-        let working = self.busy.as_ref().or(testing.as_ref().filter(|_| self.status.is_empty()));
+        let working = self.busy.as_ref().or(testing.as_ref()).filter(|_| self.status.is_empty());
         let text = match working {
             Some(working) => working,
             None if self.status.is_empty() => return,
             None => {
-                // Long texts take longer to read.
-                let time = Duration::from_millis(4000 + 60 * self.status.chars().count() as u64);
-                let age = self.toast.1.elapsed();
-                if age >= time {
-                    self.status.clear();
-                    return;
-                }
-                ctx.request_repaint_after(time - age);
+                ctx.request_repaint_after(reading_time(&self.status).saturating_sub(self.toast.1.elapsed()));
                 &self.status
             }
         };
@@ -722,7 +727,7 @@ impl App {
             ui.heading(self.page.title());
             widgets::right_aligned(ui, |ui| {
                 if widgets::icon_button(ui, icons::REFRESH, "", "Refresh", true).clicked() {
-                    self.refresh(&ui.ctx().clone());
+                    self.refresh_all(&ui.ctx().clone());
                 }
                 let search = widgets::icon_button(ui, icons::SEARCH, "Find anything", "", true);
                 if search.on_hover_text("Ctrl+K").clicked() {
@@ -803,6 +808,11 @@ impl App {
             self.notice = None;
         }
     }
+}
+
+/// How long a message stays: long texts take longer to read.
+fn reading_time(text: &str) -> Duration {
+    Duration::from_millis(4000 + 60 * text.chars().count() as u64)
 }
 
 /// Shows a text that only has to be read. Returns true when it is closed.

@@ -132,9 +132,10 @@ pub fn ssh_setup_script(manager: &str) -> Result<String, String> {
 }
 
 const SSH_SETUP: &str = r#"
-# Our settings live in their own file; make sure the main config reads that folder.
+# Our settings live in their own file; make sure the main config reads that folder. openSUSE has its
+# main config in /usr/etc, where it does.
 mkdir -p /etc/ssh/sshd_config.d
-if ! grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config.d' /etc/ssh/sshd_config; then
+if [ -f /etc/ssh/sshd_config ] && ! grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config.d' /etc/ssh/sshd_config; then
     sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' /etc/ssh/sshd_config
 fi
 printf '# Added by DevPilot (remote access)\nPort @PORT@\n' > /etc/ssh/sshd_config.d/10-devpilot.conf
@@ -221,6 +222,8 @@ pub fn tailscale_script(manager: &str) -> String {
 }
 
 const TAILSCALE: &str = r#"set -e
+# The window closes with this script, so an error has to wait until it was read.
+trap 'if [ $? != 0 ]; then echo; printf "It failed. Press Enter to close this window."; read -r _ || true; fi' EXIT
 command -v curl >/dev/null 2>&1 || { @CURL@; }
 if ! command -v tailscale >/dev/null 2>&1; then
     curl -fsSL https://tailscale.com/install.sh | sh
