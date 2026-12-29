@@ -4,6 +4,7 @@
 mod actions;
 mod available;
 mod background;
+mod cleanup;
 mod console;
 mod copies;
 mod icons;
@@ -177,6 +178,7 @@ enum Dialog {
     Clone(copies::CloneForm),
     Import(copies::ImportForm),
     Mounts(mounts::MountsDialog),
+    CleanUp(cleanup::CleanUpDialog),
     Settings(Box<settings::SettingsDialog>),
     SshHost(Box<ssh::HostForm>),
     NewKey(Box<keys::KeyForm>),
@@ -770,6 +772,7 @@ impl App {
             Dialog::Clone(form) => form.show(self, ctx),
             Dialog::Import(form) => form.show(self, ctx),
             Dialog::Mounts(dialog) => dialog.show(self, ctx),
+            Dialog::CleanUp(dialog) => dialog.show(self, ctx),
             Dialog::Settings(dialog) => dialog.show(self, ctx),
             Dialog::SshHost(form) => form.show(self, ctx),
             Dialog::NewKey(form) => form.show(self, ctx),

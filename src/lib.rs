@@ -1,5 +1,6 @@
 //! DevPilot in Rust. `main.rs` opens the window; everything else is here, where tests reach it.
 
+pub mod cleanup;
 pub mod core;
 pub mod http;
 pub mod platform;

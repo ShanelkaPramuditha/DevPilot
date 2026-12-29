@@ -95,7 +95,8 @@ impl Wsl {
         Some(output.trim().parse::<u64>().ok()? * 1024)
     }
 
-    fn can_shrink(&self) -> bool {
+    /// Whether the installed WSL can shrink a disk file.
+    pub fn can_shrink(&self) -> bool {
         let version = self.version_details().ok().and_then(|details| version::installed(&details));
         version.is_some_and(|version| version >= CAN_SHRINK)
     }

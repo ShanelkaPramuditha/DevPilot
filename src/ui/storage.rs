@@ -97,6 +97,10 @@ impl App {
                             chosen = Some(Action::Shrink(name.clone()));
                         }
                     }
+                    let label = format!("Clean up {name}");
+                    if widgets::icon_button(ui, icons::BROOM, "Clean Up...", &label, idle).clicked() {
+                        chosen = Some(Action::CleanUp(name.clone()));
+                    }
                 });
             }
 

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
+use super::cleanup::CleanUpDialog;
 use super::copies::{CloneForm, ImportForm};
 use super::icons;
 use super::mounts::MountsDialog;
@@ -26,6 +27,8 @@ pub enum Action {
     Settings(String),
     /// To the other WSL version, 1 or 2.
     Convert(String, u8),
+    /// Deletes caches in it.
+    CleanUp(String),
     /// Makes the disk file smaller.
     Shrink(String),
     Clone(String),
@@ -63,6 +66,7 @@ impl Action {
             Action::Convert(name(), if distro.version == 2 { 1 } else { 2 }),
             Action::Clone(name()),
             Action::Export(name()),
+            Action::CleanUp(name()),
         ]);
         if distro.version == 2 && !distro.sparse {
             all.push(Action::Shrink(name()));
@@ -100,7 +104,7 @@ impl Action {
             Action::Import => icons::IMPORT,
             Action::UpdateWsl => icons::UPDATE,
             Action::Shutdown => icons::POWER,
-            Action::FreeCache => icons::BROOM,
+            Action::FreeCache | Action::CleanUp(_) => icons::BROOM,
         }
     }
 
@@ -117,6 +121,7 @@ impl Action {
             Action::Settings(_) => "Settings...",
             Action::Convert(_, 1) => "Convert to WSL 1",
             Action::Convert(..) => "Convert to WSL 2",
+            Action::CleanUp(_) => "Clean Up...",
             Action::Shrink(_) => "Shrink Disk...",
             Action::Clone(_) => "Clone...",
             Action::Export(_) => "Export...",
@@ -218,6 +223,7 @@ impl App {
                 let done = format!("{name} was unregistered");
                 self.change(ctx, format!("Unregistering {name}..."), done, move |wsl| wsl.unregister(&name));
             }
+            Action::CleanUp(name) => CleanUpDialog::open(self, ctx, name),
             Action::Shrink(name) => self.shrink(ctx, name, false),
             Action::InstallWsl => self.operate(
                 ctx,

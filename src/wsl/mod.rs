@@ -84,6 +84,9 @@ pub struct Distro {
     pub sparse: bool,
 }
 
+/// How long a script may take that only looks something up.
+const SHORT: Duration = Duration::from_secs(60);
+
 /// The commands DevPilot gives to wsl.exe. They block, so call them from a worker thread.
 pub struct Wsl {
     runner: Box<dyn Runner>,
@@ -196,18 +199,29 @@ impl Wsl {
     pub fn script(&self, distro: &str, script: &str, args: &[&str]) -> Result<String, String> {
         let mut all = vec!["--distribution", distro, "--user", "root", "--exec", "sh", "-s", "--"];
         all.extend(args);
-        self.shell(&all, script)
+        self.shell(&all, script, SHORT)
+    }
+
+    /// Runs a shell script that has to read or delete many files, as root or as the user.
+    pub fn long_script(&self, distro: &str, as_root: bool, script: &str, args: &[&str]) -> Result<String, String> {
+        let mut all = vec!["--distribution", distro];
+        if as_root {
+            all.extend(["--user", "root"]);
+        }
+        all.extend(["--exec", "sh", "-s", "--"]);
+        all.extend(args);
+        self.shell(&all, script, Duration::from_secs(30 * 60))
     }
 
     /// Runs a shell script as the user the distribution logs in as.
     pub fn user_script(&self, distro: &str, script: &str) -> Result<String, String> {
-        self.shell(&["--distribution", distro, "--exec", "sh", "-s"], script)
+        self.shell(&["--distribution", distro, "--exec", "sh", "-s"], script, SHORT)
     }
 
-    fn shell(&self, args: &[&str], script: &str) -> Result<String, String> {
+    fn shell(&self, args: &[&str], script: &str, timeout: Duration) -> Result<String, String> {
         // Linux shells need LF line endings.
         let script = script.replace("\r\n", "\n");
-        check(self.runner.run(args, Some(&script), Some(Duration::from_secs(60)))?)
+        check(self.runner.run(args, Some(&script), Some(timeout))?)
     }
 
     /// Runs a shell script as root and hands over its output line by line. It can take long, so

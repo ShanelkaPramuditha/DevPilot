@@ -707,3 +707,33 @@ fn an_old_wsl_has_to_be_updated_to_shrink() {
     assert!(harness.query_by_label("Your version of WSL cannot shrink disk files yet.").is_some());
     assert!(harness.query_by_label("Update WSL").is_some());
 }
+
+#[test]
+fn cleaning_up_asks_first_and_then_shrinks() {
+    let (mut harness, calls) = app(|args, _| match args {
+        ["--version"] => ok("WSL version: 3.0.1.0\n"),
+        ["--list", ..] => ok(LIST),
+        _ if args.contains(&"measure") && args.contains(&"root") => ok("docker Images|2GB (100%)\n"),
+        _ if args.contains(&"measure") => ok("found npm 3145728\n"),
+        _ => ok(""),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "Clean up Ubuntu");
+    harness.get_by_label("Clean up Ubuntu").click();
+    // What cannot be downloaded again so easily is not chosen.
+    wait_for(&mut harness, "3.0 GB chosen");
+    let is_chosen = |h: &Harness, title| h.get_by_role_and_label(CheckBox, title).accesskit_node().toggled();
+    assert_eq!(is_chosen(&harness, "npm cache"), Some(Toggled::True));
+    assert_eq!(is_chosen(&harness, "Unused Docker images"), Some(Toggled::False));
+
+    harness.get_by_label("Clean Up and Shrink").click();
+    wait_for(&mut harness, "Delete 3.0 GB from Ubuntu?");
+    assert!(!calls.lock().unwrap().iter().any(|call| call.contains("clean")));
+    harness.get_by_label("Delete and Shrink").click();
+    wait(&mut harness, "the shrinking", |_| called(&calls, "--manage Ubuntu --compact"));
+    let calls = calls.lock().unwrap();
+    let cleaned = calls.iter().position(|call| call.ends_with("clean npm")).unwrap();
+    assert!(cleaned < calls.iter().position(|call| call == "--terminate Ubuntu").unwrap());
+    assert!(!calls.iter().any(|call| call.contains("clean docker")));
+}
