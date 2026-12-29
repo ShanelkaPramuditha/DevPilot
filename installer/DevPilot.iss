@@ -113,6 +113,10 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 ; as the signed-in user even when the update needed admin rights.
 Filename: "{app}\{#AppExe}"; Flags: nowait runasoriginaluser; Check: LaunchAfterUpdate
 
+; DevPilot adds this entry itself, when it is told to start with Windows (see src/platform/windows.rs).
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "DevPilot"; Flags: uninsdeletevalue
+
 ; User preferences in %LocalAppData%\DevPilot are kept on uninstall, like most apps.
 
 [Code]

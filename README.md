@@ -77,8 +77,8 @@ Apart from its own preferences, DevPilot changes your PC and distributions only 
 | Windows network settings | Network set to private, if you click **Make Private** on the Remote Access page | No |
 | Windows startup apps | Entry that starts DevPilot when you sign in | No |
 
-Uninstalling DevPilot leaves all of these in place. Before you uninstall, turn off **Start DevPilot when I sign in to
-Windows** on the Settings page, and click **Remove** in step 2 of the Remote Access page if you allowed access from your network.
+Uninstalling DevPilot removes the startup entry of the user who uninstalls it, and leaves the rest in place. Before you
+uninstall, click **Remove** in step 2 of the Remote Access page if you allowed access from your network.
 **Remove** does not undo **Make Private**: to do that, set the network back to public in Windows Settings.
 
 If you turned on ssh-agent and no longer want it, run this in PowerShell as administrator:
