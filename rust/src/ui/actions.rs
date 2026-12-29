@@ -246,7 +246,7 @@ impl App {
                     self.dialog = Some(Dialog::Clone(CloneForm::new(original, self.distros())));
                 }
             }
-            Action::Import => self.dialog = Some(Dialog::Import(ImportForm::default())),
+            Action::Import => self.dialog = Some(Dialog::Import(ImportForm::new())),
         }
     }
 

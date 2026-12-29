@@ -109,7 +109,7 @@ impl App {
 
     pub(super) fn available_page(&mut self, ui: &mut Ui) {
         let mut search = self.search.clone();
-        let focus = std::mem::take(&mut self.focus_search);
+        let focus = self.focus_search;
         let entries = match &self.catalog {
             Some(Ok(entries)) => entries,
             Some(Err(error)) if !self.catalog_loading => {
@@ -190,6 +190,7 @@ impl App {
         });
 
         self.search = search;
+        self.focus_search = false;
         self.available_sort = order;
         if chosen_entry.is_some() {
             self.chosen_entry = chosen_entry;

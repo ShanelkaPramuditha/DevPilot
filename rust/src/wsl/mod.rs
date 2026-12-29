@@ -53,6 +53,11 @@ pub trait Runner: Send + Sync {
 
     /// Starts wsl.exe hidden and leaves it running.
     fn start(&self, args: &[&str]) -> Result<Background, String>;
+
+    /// Whether any distribution is registered, also when wsl.exe does not answer.
+    fn has_distros(&self) -> bool {
+        platform::has_distros()
+    }
 }
 
 /// A distribution registered with WSL.
@@ -95,8 +100,8 @@ impl Wsl {
         let timeout = Some(Duration::from_secs(30));
         let output = self.runner.run(&["--list", "--verbose"], None, timeout)?;
         if !output.succeeded() {
-            // wsl.exe reports an error when nothing is installed.
-            return Ok(Vec::new());
+            // wsl.exe also reports an error when nothing is installed.
+            return if self.runner.has_distros() { check(output).map(|_| Vec::new()) } else { Ok(Vec::new()) };
         }
 
         let rows = parse_list(&output.stdout);

@@ -193,6 +193,7 @@ fn other_editions_of_a_tool_are_recognised() {
     assert_eq!(status.update.as_deref(), Some("3.12.10"));
     assert_eq!(status.text(), "Update available");
     assert_eq!(winget::arguments(&status, Change::Update).unwrap()[..3], ["upgrade", "--id", "Python.Python.3.12"]);
+    assert!(winget::arguments(&status, Change::Update).unwrap().contains(&"--include-unknown".to_string()));
 
     let installed = versions(&[("Microsoft.VisualStudioCode", "1.142.0")]);
     let status = winget::status_of(tool("vscode"), &installed, &versions(&[("Microsoft.VisualStud…", "1.143.0")]));
@@ -214,4 +215,11 @@ fn winget_never_asks_and_matches_exactly() {
     for arg in ["--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"] {
         assert!(args.iter().any(|a| a == arg), "{arg}");
     }
+}
+
+#[test]
+fn docker_is_removed_also_without_its_optional_packages() {
+    let script = linux::change_script(tool("docker"), Change::Uninstall, "apt-get").unwrap();
+    assert!(script.contains("apt-get remove -y docker-compose-v2 || echo"), "{script}");
+    assert!(script.contains("\napt-get remove -y docker.io\n"), "{script}");
 }

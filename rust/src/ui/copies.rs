@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, TextEdit, Ui};
+use eframe::egui::{self, ScrollArea, TextEdit, Ui};
 
 use super::{App, Dialog, theme, widgets};
 use crate::platform::{self, FileType, Pick};
@@ -57,7 +57,6 @@ impl CloneForm {
     }
 }
 
-#[derive(Default)]
 pub struct ImportForm {
     file: String,
     name: String,
@@ -66,10 +65,12 @@ pub struct ImportForm {
 }
 
 impl ImportForm {
+    pub fn new() -> Self {
+        let folder = platform::local_data().join("wsl").to_string_lossy().into_owned();
+        Self { file: String::new(), name: String::new(), folder, error: String::new() }
+    }
+
     pub fn show(mut self, app: &mut App, ctx: &egui::Context) -> Option<Dialog> {
-        if self.folder.is_empty() {
-            self.folder = platform::local_data().join("wsl").to_string_lossy().into_owned();
-        }
         let answer = form(ctx, "Import a distribution", "Import", &self.error, |ui| {
             if browse_field(ui, "Backup file (.tar, .tar.gz or .vhdx)", &mut self.file) {
                 app.pick(ctx, Pick::Open(ANY_BACKUP), "Choose a distribution to import", |app, file| {
@@ -97,10 +98,12 @@ impl ImportForm {
 
         let name = self.name.trim().to_string();
         let file = PathBuf::from(self.file.trim());
-        let checked = if file.is_file() {
-            names::validate_new(&name, app.distros().iter().map(|d| d.name.as_str()))
-        } else {
+        let checked = if !file.is_file() {
             Err("Choose a backup file that exists.".into())
+        } else if self.folder.trim().is_empty() {
+            Err("Choose a folder to store it in.".into())
+        } else {
+            names::validate_new(&name, app.distros().iter().map(|d| d.name.as_str()))
         };
         if let Err(error) = checked {
             self.error = error;
@@ -135,7 +138,9 @@ pub fn form(ctx: &egui::Context, title: &str, button: &str, error: &str, add: im
     let modal = widgets::dialog(ctx, egui::Id::unique("form")).show(ctx, |ui| {
         ui.set_width(480.0);
         ui.label(egui::RichText::new(title).font(theme::semibold(18.0)));
-        add(ui);
+        // The buttons stay in view in a low window.
+        let height = (ctx.content_rect().height() - 200.0).max(120.0);
+        ScrollArea::vertical().auto_shrink([false, true]).max_height(height).min_scrolled_height(height).show(ui, add);
         if !error.is_empty() {
             ui.colored_label(theme::palette(ui).critical, error);
         }

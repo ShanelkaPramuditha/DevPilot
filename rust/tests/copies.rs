@@ -98,3 +98,11 @@ fn disk_changes_stop_the_distribution_first() {
         ]
     );
 }
+
+#[test]
+fn a_clone_is_not_kept_in_the_folder_of_a_store_app() {
+    let data = devpilot::platform::local_data();
+    let folder = data.join("Packages").join("CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc").join("LocalState");
+    let original = Distro { location: Some(folder.to_string_lossy().into_owned()), ..Default::default() };
+    assert_eq!(ClonePlan::new(&original, "copy").location, data.join("wsl").join("copy"));
+}

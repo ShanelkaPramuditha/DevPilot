@@ -130,7 +130,13 @@ pub fn change_script(tool: &Tool, change: Change, manager: &str) -> Result<Strin
             script += package.post_install;
         }
         Change::Update => script += &format!("{update} {packages}\n"),
-        Change::Uninstall => script += &format!("{remove} {}\n", [packages, optional.unwrap_or("")].join(" ").trim()),
+        Change::Uninstall => {
+            if let Some(optional) = optional {
+                // First, because they can need the others. They may never have been installed.
+                script += &format!("{remove} {optional} || echo \"Skipped optional packages: {optional}\"\n");
+            }
+            script += &format!("{remove} {packages}\n");
+        }
     }
     script += "echo \"Done.\"\n";
     Ok(script)

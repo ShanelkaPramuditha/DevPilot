@@ -60,6 +60,7 @@ impl App {
     pub(super) fn tray_event(&mut self, ctx: &egui::Context, event: TrayEvent) {
         match event {
             TrayEvent::Open => self.open_window(ctx),
+            TrayEvent::Exit if self.is_working() => self.ask_to_exit(ctx),
             TrayEvent::Exit => self.exit(),
             TrayEvent::Changed => self.list(ctx),
         }
@@ -83,6 +84,10 @@ impl App {
                     tray.notify("DevPilot is still running", text);
                 }
                 return;
+            }
+            if self.is_working() {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                return self.ask_to_exit(ctx);
             }
             self.before_exit();
         }
@@ -131,6 +136,13 @@ impl App {
         if let Some(tray) = &self.tray {
             tray.remove();
         }
+    }
+
+    /// Exiting now would cut off what is running.
+    fn ask_to_exit(&mut self, ctx: &egui::Context) {
+        self.open_window(ctx);
+        let text = "DevPilot is still working. If you exit now, that work is not finished and can leave files behind.";
+        self.ask("Exit DevPilot?", text, "Exit Anyway", |app, _| app.exit());
     }
 
     pub(super) fn exit(&mut self) {

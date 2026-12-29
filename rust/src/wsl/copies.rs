@@ -16,9 +16,13 @@ pub struct ClonePlan {
 }
 
 impl ClonePlan {
-    /// The copy goes next to the original, or to WSL's own folder when that is unknown.
+    /// The copy goes next to the original, or to WSL's own folder when that is unknown. Windows deletes the
+    /// folder of a Microsoft Store distribution with its app, so a copy does not go there.
     pub fn new(original: &Distro, name: &str) -> Self {
         let parent = original.location.as_deref().map(Path::new).and_then(Path::parent);
+        let packages = platform::local_data().join("Packages").to_string_lossy().to_lowercase();
+        let parent =
+            parent.filter(|parent| !Path::new(&parent.to_string_lossy().to_lowercase()).starts_with(&packages));
         let parent = parent.map_or_else(|| platform::local_data().join("wsl"), Path::to_path_buf);
         Self { name: name.into(), location: parent.join(name) }
     }

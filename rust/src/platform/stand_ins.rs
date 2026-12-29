@@ -19,6 +19,10 @@ pub fn storage(_: &str) -> Storage {
     Storage::default()
 }
 
+pub fn has_distros() -> bool {
+    false
+}
+
 pub fn is_sparse(_: &Path) -> bool {
     false
 }

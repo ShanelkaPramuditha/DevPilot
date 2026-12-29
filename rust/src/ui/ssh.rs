@@ -22,9 +22,16 @@ pub struct SshPage {
     search: String,
     /// Its position and names. Both, because names can repeat and positions move.
     selected: Option<(usize, String)>,
+    /// The hosts whose connection is being tested.
+    testing: Vec<String>,
 }
 
 impl SshPage {
+    /// What to show while a connection is tested.
+    pub fn testing(&self) -> Option<String> {
+        self.testing.last().map(|alias| format!("Testing the connection to {alias}..."))
+    }
+
     pub fn hosts(&self) -> &[Host] {
         self.hosts.as_ref().and_then(|hosts| hosts.as_ref().ok()).map_or(&[], Vec::as_slice)
     }
@@ -285,7 +292,8 @@ impl App {
                 ctx.copy_text(command);
             }
             HostAction::Test => {
-                self.status = format!("Testing the connection to {alias}...");
+                self.status.clear();
+                self.ssh.testing.push(alias.clone());
                 self.work(ctx, move |_| {
                     let result = ssh::test(&alias, &path);
                     Message::Then(Box::new(move |app, _| app.show_test(&alias, result)))
@@ -318,11 +326,13 @@ impl App {
     }
 
     fn show_test(&mut self, alias: &str, result: Result<(), String>) {
+        if let Some(index) = self.ssh.testing.iter().position(|testing| testing == alias) {
+            self.ssh.testing.remove(index);
+        }
         let Err(error) = result else {
             self.status = format!("{alias}: connected and logged in.");
             return;
         };
-        self.status = format!("{alias}: the test failed.");
         self.error = Some(format!(
             "Could not log in to {alias} without a prompt:\n\n{error}\n\nThe test only uses your keys and ssh-agent, so \
              hosts that ask for a password, or that you have never connected to, fail here. Use Connect to answer those \

@@ -193,6 +193,8 @@ pub struct App {
     available_sort: available::Order,
     sizes: available::Sizes,
     selected: Option<String>,
+    /// The keyboard selected another one, which may be out of view.
+    scroll_to_selected: bool,
     listing: bool,
     list_again: bool,
 
@@ -258,6 +260,7 @@ impl App {
             available_sort: Default::default(),
             sizes: Default::default(),
             selected: None,
+            scroll_to_selected: false,
             listing: false,
             list_again: false,
             catalog: None,
@@ -527,6 +530,7 @@ impl App {
         self.page = page;
         self.page_chosen = true;
         self.status.clear();
+        self.focus_search = false;
         if page != Page::Settings {
             // Written to the file when the window closes.
             self.settings.last_page = Some(page.title().into());
@@ -679,8 +683,10 @@ impl App {
         if self.toast.0 != self.status {
             self.toast = (self.status.clone(), Instant::now());
         }
-        let text = match &self.busy {
-            Some(busy) => busy,
+        let testing = self.ssh.testing();
+        let working = self.busy.as_ref().or(testing.as_ref().filter(|_| self.status.is_empty()));
+        let text = match working {
+            Some(working) => working,
             None if self.status.is_empty() => return,
             None => {
                 // Long texts take longer to read.
@@ -701,7 +707,7 @@ impl App {
             egui::Frame::popup(ui.style()).corner_radius(12).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
                 ui.set_max_width(560.0);
                 ui.horizontal(|ui| {
-                    if self.busy.is_some() {
+                    if working.is_some() {
                         ui.add(egui::Spinner::new().size(18.0).color(colors.accent));
                     } else {
                         ui.label(RichText::new(icons::GOOD).font(theme::icon(20.0)).color(colors.success));

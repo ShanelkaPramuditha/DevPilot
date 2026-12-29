@@ -81,3 +81,9 @@ fn output_is_read_as_utf8_or_as_the_utf16_of_older_versions() {
     assert_eq!(decode("Größe\n".as_bytes()), "Größe\n");
     assert_eq!(decode(b""), "");
 }
+
+#[test]
+fn a_wsl_that_fails_is_not_an_empty_one() {
+    let error = support::broken_wsl("Error code: Wsl/Service/E_UNEXPECTED").list().unwrap_err();
+    assert!(error.contains("E_UNEXPECTED"), "{error}");
+}

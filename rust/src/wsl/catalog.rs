@@ -98,7 +98,9 @@ pub fn merge(online: Option<Vec<(String, String)>>, catalog: Option<Vec<Entry>>)
         .into_iter()
         .map(|(name, friendly)| {
             let known = catalog.iter().find(|entry| entry.name.eq_ignore_ascii_case(&name)).cloned();
-            known.unwrap_or_else(|| entry(&name, &friendly, &name, None))
+            // wsl.exe only lists what this PC can run.
+            let arm64 = platform::is_arm64();
+            known.unwrap_or_else(|| Entry { x64: !arm64, arm64, ..entry(&name, &friendly, &name, None) })
         })
         .collect()
 }

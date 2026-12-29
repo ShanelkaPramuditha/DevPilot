@@ -65,6 +65,15 @@ pub fn storage(name: &str) -> Storage {
     find().unwrap_or_default()
 }
 
+/// Whether the list WSL keeps in the registry has any distribution.
+pub fn has_distros() -> bool {
+    let Ok(lxss) = CURRENT_USER.open(LXSS) else {
+        return false;
+    };
+    let is_distro = |id: String| lxss.open(id).is_ok_and(|key| key.get_string("DistributionName").is_ok());
+    lxss.keys().is_ok_and(|mut ids| ids.any(is_distro))
+}
+
 /// Whether a disk file gives freed space back to Windows.
 pub fn is_sparse(file: &Path) -> bool {
     std::fs::metadata(file).is_ok_and(|file| file.file_attributes() & FILE_ATTRIBUTE_SPARSE_FILE != 0)

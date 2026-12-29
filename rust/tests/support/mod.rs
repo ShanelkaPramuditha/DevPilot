@@ -14,6 +14,7 @@ type Answer = dyn Fn(&[&str], &str) -> Output + Send + Sync;
 pub struct FakeWsl {
     calls: Arc<Mutex<Vec<String>>>,
     answer: Box<Answer>,
+    has_distros: bool,
 }
 
 impl Runner for FakeWsl {
@@ -38,13 +39,23 @@ impl Runner for FakeWsl {
         self.calls.lock().unwrap().push(args.join(" "));
         Ok(Box::new(|| None))
     }
+
+    fn has_distros(&self) -> bool {
+        self.has_distros
+    }
 }
 
 /// Returns the service under test and the list of wsl.exe calls it makes.
 pub fn wsl(answer: impl Fn(&[&str], &str) -> Output + Send + Sync + 'static) -> (Wsl, Arc<Mutex<Vec<String>>>) {
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let fake = FakeWsl { calls: calls.clone(), answer: Box::new(answer) };
+    let fake = FakeWsl { calls: calls.clone(), answer: Box::new(answer), has_distros: false };
     (Wsl::new(Box::new(fake)), calls)
+}
+
+/// A WSL that has distributions but only answers with an error.
+pub fn broken_wsl(error: &'static str) -> Wsl {
+    let answer = Box::new(move |_: &[&str], _: &str| failed(error));
+    Wsl::new(Box::new(FakeWsl { calls: Arc::default(), answer, has_distros: true }))
 }
 
 pub fn ok(stdout: &str) -> Output {

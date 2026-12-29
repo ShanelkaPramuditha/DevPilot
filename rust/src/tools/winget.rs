@@ -59,7 +59,10 @@ pub fn arguments(status: &Status, change: Change) -> Result<Vec<String>, String>
         Change::Install => {
             &["install", "--id", id, "--exact", "--source", "winget", "--silent", "--accept-package-agreements"]
         }
-        Change::Update => &["upgrade", "--id", id, "--exact", "--silent", "--accept-package-agreements"],
+        // Also when winget does not know which version is installed.
+        Change::Update => {
+            &["upgrade", "--id", id, "--exact", "--include-unknown", "--silent", "--accept-package-agreements"]
+        }
         Change::Uninstall => &["uninstall", "--id", id, "--exact", "--silent"],
     };
     Ok(args.iter().chain(&COMMON).map(|arg| arg.to_string()).collect())

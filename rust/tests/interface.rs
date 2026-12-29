@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use devpilot::preferences::Preferences;
 use devpilot::ui::App;
 use eframe::egui::accesskit::Role::{CheckBox, TextInput};
-use eframe::egui::{Key, Modifiers, vec2};
+use eframe::egui::{Key, Modifiers, Vec2, ViewportEvent, ViewportId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use support::{failed, ok, wsl};
@@ -21,9 +21,19 @@ const LIST: &str = "  NAME      STATE           VERSION\n\
 type Calls = Arc<Mutex<Vec<String>>>;
 
 fn app(answer: impl Fn(&[&str], &str) -> devpilot::wsl::Output + Send + Sync + 'static) -> (Harness<'static>, Calls) {
+    sized_app(vec2(1100.0, 760.0), answer)
+}
+
+/// The smallest window there can be.
+const SMALL: Vec2 = vec2(760.0, 480.0);
+
+fn sized_app(
+    size: Vec2,
+    answer: impl Fn(&[&str], &str) -> devpilot::wsl::Output + Send + Sync + 'static,
+) -> (Harness<'static>, Calls) {
     let (wsl, calls) = wsl(answer);
     let mut app = App::new(wsl, None, None);
-    let harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    let harness = Harness::builder().with_size(size).build_ui(move |ui| app.show(ui));
     (harness, calls)
 }
 
@@ -416,4 +426,68 @@ fn a_key_form_stays_open_while_something_else_runs() {
     harness.run_steps(2);
     harness.get_by_label("Generate").click();
     wait_for(&mut harness, "DevPilot is still working");
+}
+
+#[test]
+fn the_buttons_of_a_form_fit_in_a_small_window() {
+    let (mut harness, _) = sized_app(SMALL, |_, _| ok(LIST));
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num7);
+    wait_for(&mut harness, "Generate Key...");
+    harness.get_by_label("Generate Key...").click();
+    wait_for(&mut harness, "Generate an SSH key");
+    harness.run_steps(3);
+    let button = harness.get_by_label("Generate").rect();
+    assert!(button.bottom() < SMALL.y - 20.0, "{button:?}");
+}
+
+#[test]
+fn the_keyboard_scrolls_to_the_selected_distribution() {
+    let rows: String = (0..10).map(|number| format!("  D{number}  Stopped  2\n")).collect();
+    let (mut harness, _) = sized_app(SMALL, move |_, _| ok(&format!("  NAME  STATE  VERSION\n{rows}")));
+    wait_for(&mut harness, "D9, stopped");
+    assert!(harness.get_by_label("D9, stopped, WSL 2").rect().top() > SMALL.y);
+    for _ in 0..9 {
+        harness.key_press(Key::ArrowDown);
+        harness.run_steps(2);
+    }
+    harness.run_steps(60);
+    let last = harness.get_by_label("D9, stopped, WSL 2").rect();
+    assert!(last.bottom() <= SMALL.y, "{last:?}");
+}
+
+#[test]
+fn the_import_folder_can_be_cleared() {
+    let (mut harness, _) = app(|_, _| ok(LIST));
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.get_by_label("Manage WSL").click();
+    wait_for(&mut harness, "Import...");
+    harness.get_by_label("Import...").click();
+    wait_for(&mut harness, "Store it in");
+    harness.get_by_role_and_label(TextInput, "Store it in").focus();
+    harness.run_steps(2);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.step();
+    harness.key_press(Key::Delete);
+    harness.run_steps(3);
+    let folder = harness.get_by_role_and_label(TextInput, "Store it in").value();
+    assert_eq!(folder.unwrap_or_default(), "");
+}
+
+#[test]
+fn closing_asks_first_while_something_runs() {
+    let (mut harness, _) = app(|args, _| {
+        if args[0] == "--terminate" {
+            thread::sleep(Duration::from_secs(1));
+        }
+        ok(LIST)
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.get_by_label("Stop Ubuntu").click();
+    wait_for(&mut harness, "Stopping Ubuntu...");
+    harness.input_mut().viewports.get_mut(&ViewportId::ROOT).unwrap().events.push(ViewportEvent::Close);
+    wait_for(&mut harness, "Exit DevPilot?");
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Exit DevPilot?").is_none());
 }

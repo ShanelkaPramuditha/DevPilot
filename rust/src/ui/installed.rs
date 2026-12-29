@@ -78,9 +78,13 @@ impl App {
         );
 
         let mut select = None;
+        let scroll = std::mem::take(&mut self.scroll_to_selected);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for distro in self.distros() {
                 let row = self.distro_item(ui, distro, &mut request);
+                if scroll && self.selected.as_ref() == Some(&distro.name) {
+                    row.scroll_to_me(None);
+                }
                 if row.clicked() || row.secondary_clicked() {
                     select = Some(distro.name.clone());
                 }
@@ -209,6 +213,9 @@ impl App {
         if let Some(current) = current.filter(|_| step != 0) {
             let next = current.saturating_add_signed(step as isize).min(distros.len() - 1);
             self.selected = Some(distros[next].name.clone());
+            // The list was already drawn, so this is for the next time.
+            self.scroll_to_selected = true;
+            ui.ctx().request_repaint();
         }
     }
 
