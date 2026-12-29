@@ -2,11 +2,12 @@
 
 use std::fs::{self, DirEntry};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
 use super::{Cleaned, Found, Kind, WORTH_SHOWING};
+use crate::explore::is_within;
 use crate::platform;
 
 /// Younger temporary files may still be needed, for example by a setup that waits for a restart.
@@ -52,10 +53,20 @@ impl Folders {
         Self { local: platform::local_data(), home, temporary: std::env::temp_dir() }
     }
 
+    /// Whether the folder for temporary files is one. Windows uses the folder of the user when it is not
+    /// set, and it can be set to anything.
+    pub fn has_temporary_files(&self) -> bool {
+        let is_named_so = |part: Component| {
+            let part = part.as_os_str().to_string_lossy().to_lowercase();
+            part.contains("temp") || part.contains("tmp")
+        };
+        self.temporary.components().any(is_named_so) && !is_within(&self.home, &self.temporary)
+    }
+
     fn of(&self, kind: &str) -> Vec<PathBuf> {
         let (local, home) = (&self.local, &self.home);
         let all = match kind {
-            TEMPORARY => vec![self.temporary.clone()],
+            TEMPORARY if self.has_temporary_files() => vec![self.temporary.clone()],
             "crashes" => vec![local.join("CrashDumps")],
             "npm" => vec![local.join("npm-cache").join("_cacache")],
             "yarn" => vec![local.join("Yarn").join("Cache")],

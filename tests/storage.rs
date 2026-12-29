@@ -119,3 +119,9 @@ fn finds_the_data_of_docker_desktop() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn something_that_repairs_wsl_also_runs_when_it_does_not_answer() {
+    let wsl = support::broken_wsl("Error code: Wsl/Service/E_UNEXPECTED");
+    assert_eq!(wsl.keeping(None, &["Ubuntu".into()], |_| Ok::<_, String>("updated")), Ok("updated"));
+}

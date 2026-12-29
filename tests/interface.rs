@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 use devpilot::platform::Storage;
 use devpilot::preferences::{Preferences, StartupWindow};
 use devpilot::ui::App;
-use eframe::egui::accesskit::Role::{CheckBox, TextInput};
+use eframe::egui::accesskit::Role::{CheckBox, MultilineTextInput, TextInput};
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Key, Modifiers, Vec2, ViewportEvent, ViewportId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use support::{failed, ok, wsl, wsl_with_disks};
+use support::{failed, ok, wsl, wsl_with_disks, wsl_with_distros};
 
 const LIST: &str = "  NAME      STATE           VERSION\n\
                     * Ubuntu    Running         2\n\
@@ -865,4 +865,46 @@ fn a_distribution_that_is_kept_running_is_started_again_after_a_conversion() {
     let converted = calls.iter().position(|call| call == "--set-version Ubuntu 1").unwrap();
     assert!(calls[converted..].iter().any(|call| call.contains("sleep infinity")), "{calls:?}");
     std::fs::remove_file(settings).unwrap();
+}
+
+#[test]
+fn a_restarted_distribution_starts_also_when_another_one_does_not() {
+    const BOTH: &str = "  NAME      STATE           VERSION\n\
+                        * Ubuntu    Running         2\n\
+                        \x20 Debian    Running         2\n";
+    let folder = std::env::temp_dir().join(format!("devpilot-restart-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let settings = folder.join("settings.json");
+    Preferences { keep_running: vec!["Debian".into()], ..Default::default() }.save(Some(&settings)).unwrap();
+    let is_broken = AtomicBool::new(false);
+    let (wsl, calls) = wsl_with_distros(move |args, _| match args {
+        ["--shutdown"] => {
+            is_broken.store(true, Ordering::Relaxed);
+            ok("")
+        }
+        // Once, while Debian starts.
+        ["--list", ..] if is_broken.swap(false, Ordering::Relaxed) => failed("Debian is damaged."),
+        ["--list", ..] => ok(BOTH),
+        _ => ok(""),
+    });
+    let mut app = App::new(wsl, Some(settings), Some(folder.join(".wslconfig")));
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    wait_for(&mut harness, "Ubuntu, running");
+    choose_more(&mut harness, "Ubuntu", "Settings...");
+    wait_for(&mut harness, "Config files");
+    harness.run_steps(5);
+    harness.get_by_label("Config files").click();
+    harness.run_steps(3);
+    harness.get_by_label(".wslconfig").click();
+    harness.run_steps(3);
+    let editor = harness.get_by_role(MultilineTextInput);
+    editor.focus();
+    editor.type_text("[wsl2]\nmemory=4GB\n");
+    harness.run_steps(3);
+    harness.get_by_label("Save and Restart").click();
+    wait_for(&mut harness, "Restart WSL?");
+    harness.get_by_label("Save and restart WSL").click();
+    wait(&mut harness, "the start of Ubuntu", |_| called(&calls, "--distribution Ubuntu --exec sleep infinity"));
+    assert!(called(&calls, "--distribution Debian --exec sleep infinity"));
+    std::fs::remove_dir_all(folder).unwrap();
 }

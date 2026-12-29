@@ -231,3 +231,16 @@ fn a_missing_variable_does_not_lead_to_the_current_folder() {
     let folders = Folders { local: nothing(), home: nothing(), temporary: nothing() };
     assert!(windows::find(&folders).iter().all(|found| found.kind.id == "recycle-bin"));
 }
+
+#[test]
+fn a_folder_that_is_not_for_temporary_files_is_left_alone() {
+    let has_temporary_files = |temporary: &str| {
+        let (local, home) = ("/users/me/local".into(), "/users/me".into());
+        Folders { local, home, temporary: temporary.into() }.has_temporary_files()
+    };
+    // Windows names the first when TEMP is missing; the others are what it can be set to.
+    for folder in ["/users/me", "/", "/users/me/documents", "/work"] {
+        assert!(!has_temporary_files(folder), "{folder}");
+    }
+    assert!(has_temporary_files("/users/me/local/Temp/2") && has_temporary_files("/tmp"));
+}

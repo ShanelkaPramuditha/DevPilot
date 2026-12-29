@@ -460,11 +460,13 @@ impl SaveJob {
         }
         // This one is started in any case.
         let others: Vec<String> = self.keep.iter().filter(|kept| Some(*kept) != self.name.as_ref()).cloned().collect();
-        match &self.name {
-            Some(name) if !self.shut_down => wsl.stop(name)?,
-            _ => wsl.keeping(None, &others, |wsl| wsl.shutdown())?,
-        }
-        self.name.as_ref().map_or(Ok(()), |name| wsl.start(name))
+        let stopped = match &self.name {
+            Some(name) if !self.shut_down => wsl.stop(name),
+            _ => wsl.keeping(None, &others, |wsl| wsl.shutdown()),
+        };
+        // Also when another one did not start again.
+        let started = self.name.as_ref().map_or(Ok(()), |name| wsl.start(name));
+        stopped.and(started)
     }
 }
 

@@ -4,7 +4,7 @@ mod support;
 
 use std::path::Path;
 
-use devpilot::wsl::copies::{ClonePlan, shortage};
+use devpilot::wsl::copies::{ClonePlan, copy_size, shortage};
 use devpilot::wsl::{Distro, names};
 use support::{failed, ok, wsl};
 
@@ -135,4 +135,14 @@ fn a_failed_import_or_move_leaves_no_new_folder() {
         assert_eq!(folder.exists(), stays, "move to {}", folder.display());
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_copy_needs_the_whole_length_of_a_sparse_disk() {
+    let file = std::env::temp_dir().join(format!("devpilot-sparse-{}.vhdx", std::process::id()));
+    std::fs::File::create(&file).unwrap().set_len(1 << 30).unwrap();
+    let distro = Distro { disk_file: Some(file.clone()), disk_bytes: Some(4096), ..Default::default() };
+    assert_eq!(copy_size(&distro), Some(1 << 30));
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(copy_size(&Distro::default()), None);
 }

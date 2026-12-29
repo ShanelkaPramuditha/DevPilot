@@ -31,7 +31,7 @@ impl ClonePlan {
     pub fn check_space(&self, original: &Distro) -> Result<(), String> {
         let space = |folder: &Path| platform::drive_space(&folder.to_string_lossy());
         let (temp, target) = (space(&std::env::temp_dir()), space(&self.location));
-        match original.disk_bytes.and_then(|size| shortage(temp, target, size)) {
+        match copy_size(original).and_then(|size| shortage(temp, target, size)) {
             Some((drive, needed)) => Err(format!(
                 "Not enough free disk space to clone {}: about {} is needed on {drive}",
                 original.name,
@@ -40,6 +40,11 @@ impl ClonePlan {
             None => Ok(()),
         }
     }
+}
+
+/// What a copy of the disk file takes. WSL writes all of it, also the parts that a sparse one leaves out.
+pub fn copy_size(original: &Distro) -> Option<u64> {
+    Some(std::fs::metadata(original.disk_file.as_ref()?).ok()?.len())
 }
 
 type Drive = Option<(String, u64)>;

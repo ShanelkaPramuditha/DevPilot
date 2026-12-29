@@ -67,6 +67,16 @@ pub fn wsl_with_disks(
     (Wsl::new(Box::new(fake)), calls)
 }
 
+/// The same as `wsl`, but an error of `--list` is one, as distributions are there.
+pub fn wsl_with_distros(
+    answer: impl Fn(&[&str], &str) -> Output + Send + Sync + 'static,
+) -> (Wsl, Arc<Mutex<Vec<String>>>) {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let storage = Box::new(|_: &str| Storage::default());
+    let fake = FakeWsl { calls: calls.clone(), answer: Box::new(answer), has_distros: true, storage };
+    (Wsl::new(Box::new(fake)), calls)
+}
+
 /// A WSL that has distributions but only answers with an error.
 pub fn broken_wsl(error: &'static str) -> Wsl {
     let answer = Box::new(move |_: &[&str], _: &str| failed(error));

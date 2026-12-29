@@ -198,8 +198,9 @@ impl Wsl {
         task: impl FnOnce(&Self) -> Result<T, E>,
     ) -> Result<T, E> {
         let is_stopped = |d: &Distro| d.running && stops.is_none_or(|name| name == d.name) && keep.contains(&d.name);
-        let ran: Vec<Distro> =
-            if keep.is_empty() { Vec::new() } else { self.list()?.into_iter().filter(is_stopped).collect() };
+        // Without a list the task is still worth trying: an update of WSL can be what repairs it.
+        let installed = if keep.is_empty() { Vec::new() } else { self.list().unwrap_or_default() };
+        let ran: Vec<Distro> = installed.into_iter().filter(is_stopped).collect();
         let result = task(self);
         let started = ran.iter().map(|d| self.start(&d.name)).collect::<Result<Vec<_>, _>>();
         let value = result?;

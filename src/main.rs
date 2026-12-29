@@ -26,8 +26,6 @@ fn main() {
     // There is no console to print to, so a crash would otherwise look like nothing happened.
     std::panic::set_hook(Box::new(|panic| {
         platform::show_error(&format!("DevPilot has to close because of an unexpected error.\n\n{panic}"));
-        // Also when it was in a thread, whose work would otherwise seem to run forever.
-        std::process::exit(1);
     }));
 
     if platform::open_running_instance() {
