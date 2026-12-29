@@ -27,9 +27,12 @@ pub use stand_ins::*;
 #[derive(Default)]
 pub struct Storage {
     pub location: Option<String>,
+    /// What the virtual disk takes on the drive.
     pub disk_bytes: Option<u64>,
     /// The virtual disk; none for WSL 1.
     pub disk_file: Option<PathBuf>,
+    /// Whether the virtual disk gives freed space back to Windows.
+    pub sparse: bool,
 }
 
 /// A window of the operating system in which the user chooses a file or folder.

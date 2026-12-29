@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use devpilot::platform::Storage;
 use devpilot::wsl::{Background, Output, Runner, Wsl};
 
 type Answer = dyn Fn(&[&str], &str) -> Output + Send + Sync;
@@ -15,6 +16,7 @@ pub struct FakeWsl {
     calls: Arc<Mutex<Vec<String>>>,
     answer: Box<Answer>,
     has_distros: bool,
+    storage: Box<dyn Fn(&str) -> Storage + Send + Sync>,
 }
 
 impl Runner for FakeWsl {
@@ -43,19 +45,37 @@ impl Runner for FakeWsl {
     fn has_distros(&self) -> bool {
         self.has_distros
     }
+
+    fn storage(&self, distro: &str) -> Storage {
+        (self.storage)(distro)
+    }
 }
 
 /// Returns the service under test and the list of wsl.exe calls it makes.
 pub fn wsl(answer: impl Fn(&[&str], &str) -> Output + Send + Sync + 'static) -> (Wsl, Arc<Mutex<Vec<String>>>) {
+    wsl_with_disks(answer, |_| Storage::default())
+}
+
+/// The same, with disk files.
+pub fn wsl_with_disks(
+    answer: impl Fn(&[&str], &str) -> Output + Send + Sync + 'static,
+    storage: impl Fn(&str) -> Storage + Send + Sync + 'static,
+) -> (Wsl, Arc<Mutex<Vec<String>>>) {
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let fake = FakeWsl { calls: calls.clone(), answer: Box::new(answer), has_distros: false };
+    let (answer, storage) = (Box::new(answer), Box::new(storage));
+    let fake = FakeWsl { calls: calls.clone(), answer, has_distros: false, storage };
     (Wsl::new(Box::new(fake)), calls)
 }
 
 /// A WSL that has distributions but only answers with an error.
 pub fn broken_wsl(error: &'static str) -> Wsl {
     let answer = Box::new(move |_: &[&str], _: &str| failed(error));
-    Wsl::new(Box::new(FakeWsl { calls: Arc::default(), answer, has_distros: true }))
+    Wsl::new(Box::new(FakeWsl {
+        calls: Arc::default(),
+        answer,
+        has_distros: true,
+        storage: Box::new(|_| Storage::default()),
+    }))
 }
 
 pub fn ok(stdout: &str) -> Output {

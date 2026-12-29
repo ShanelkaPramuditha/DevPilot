@@ -19,6 +19,11 @@ pub fn storage(_: &str) -> Storage {
     Storage::default()
 }
 
+pub fn size_on_drive(file: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Some(std::fs::metadata(file).ok()?.blocks() * 512)
+}
+
 pub fn has_distros() -> bool {
     false
 }

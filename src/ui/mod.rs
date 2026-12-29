@@ -15,6 +15,7 @@ mod palette;
 mod remote;
 mod settings;
 mod ssh;
+mod storage;
 mod theme;
 mod tools;
 mod update;
@@ -43,6 +44,7 @@ enum Page {
     Installed,
     Available,
     Usage,
+    Storage,
     Remote,
     Tools,
     Ssh,
@@ -52,10 +54,11 @@ enum Page {
 
 impl Page {
     /// In the order of the sidebar.
-    const ALL: [Page; 8] = [
+    const ALL: [Page; 9] = [
         Page::Installed,
         Page::Available,
         Page::Usage,
+        Page::Storage,
         Page::Remote,
         Page::Tools,
         Page::Ssh,
@@ -68,6 +71,7 @@ impl Page {
             Page::Installed => "Installed",
             Page::Available => "Available",
             Page::Usage => "Usage",
+            Page::Storage => "Storage",
             Page::Remote => "Remote Access",
             Page::Tools => "Dev Tools",
             Page::Ssh => "SSH",
@@ -81,6 +85,7 @@ impl Page {
             Page::Installed => "The Linux distributions on this PC.",
             Page::Available => "Distributions you can install.",
             Page::Usage => "Live CPU, memory, disk and ports of the running distributions.",
+            Page::Storage => "What the disks of your distributions take, and how to get it back.",
             Page::Remote => "Reach a distribution from other computers, on your network or from anywhere.",
             Page::Tools => "Install, update and remove developer tools on Windows or inside a distribution.",
             Page::Ssh => "Servers you connect to by name, from your SSH config file.",
@@ -104,6 +109,7 @@ impl Page {
             Page::Installed => icons::CUBE,
             Page::Available => icons::DOWNLOAD,
             Page::Usage => icons::CHART,
+            Page::Storage => icons::DISK,
             Page::Remote => icons::GLOBE,
             Page::Tools => icons::WRENCH,
             Page::Ssh => icons::WINDOW,
@@ -118,10 +124,11 @@ impl Page {
             Page::Installed => Key::Num1,
             Page::Available => Key::Num2,
             Page::Usage => Key::Num3,
-            Page::Remote => Key::Num4,
-            Page::Tools => Key::Num5,
-            Page::Ssh => Key::Num6,
-            Page::Keys => Key::Num7,
+            Page::Storage => Key::Num4,
+            Page::Remote => Key::Num5,
+            Page::Tools => Key::Num6,
+            Page::Ssh => Key::Num7,
+            Page::Keys => Key::Num8,
             Page::Settings => Key::Comma,
         }
     }
@@ -205,6 +212,7 @@ pub struct App {
     chosen_entry: Option<String>,
 
     usage: UsagePage,
+    storage: storage::StoragePage,
     remote: remote::RemotePage,
     tools: tools::ToolsPage,
     ssh: ssh::SshPage,
@@ -268,6 +276,7 @@ impl App {
             focus_search: false,
             chosen_entry: None,
             usage: UsagePage::default(),
+            storage: Default::default(),
             remote: Default::default(),
             tools: Default::default(),
             ssh: Default::default(),
@@ -505,6 +514,7 @@ impl App {
             Page::Available if matches!(self.catalog, Some(Ok(_))) => {}
             Page::Available => self.load_catalog(ctx),
             Page::Usage => self.usage.measure_soon(),
+            Page::Storage => self.load_disks(ctx),
             Page::Remote => self.load_remote(ctx),
             Page::Tools => self.load_tools(ctx),
             Page::Ssh => self.load_ssh(),
@@ -546,6 +556,7 @@ impl App {
             Page::Available if self.catalog.is_none() => self.load_catalog(ctx),
             Page::Available => {}
             Page::Usage => self.usage.measure_soon(),
+            Page::Storage => self.load_disks(ctx),
             Page::Remote => self.load_remote(ctx),
             Page::Tools if self.tools.needs_loading() => self.load_tools(ctx),
             Page::Tools => {}
@@ -742,6 +753,7 @@ impl App {
             Page::Installed => self.installed_page(ui),
             Page::Available => self.available_page(ui),
             Page::Usage => self.usage_page(ui),
+            Page::Storage => self.storage_page(ui),
             Page::Remote => self.remote_page(ui),
             Page::Tools => self.tools_page(ui),
             Page::Ssh => self.ssh_page(ui),

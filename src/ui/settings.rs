@@ -257,7 +257,10 @@ impl SettingsDialog {
         let button = if sparse { "Turn Off" } else { "Turn On" };
         if ui.button(button).clicked() {
             let name = name.clone();
-            app.ask(&format!("{button} the sparse disk?"), &stops, button, move |app, ctx| {
+            let warning = "Microsoft calls sparse disks experimental, and some people reported damaged files. Shrink on \
+                           the Storage page gives space back without it.";
+            let text = if sparse { stops.clone() } else { format!("{warning}\n\n{stops}") };
+            app.ask(&format!("{button} the sparse disk?"), &text, button, move |app, ctx| {
                 Self::set_sparse(app, ctx, name, !sparse, false);
             });
         }

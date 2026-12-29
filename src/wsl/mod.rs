@@ -7,6 +7,7 @@ pub mod mounts;
 pub mod names;
 mod process;
 pub mod settings;
+pub mod storage;
 pub mod usage;
 pub mod version;
 
@@ -18,7 +19,7 @@ use std::time::Duration;
 pub use crate::process::{Output, decode};
 pub use process::{SystemRunner, program};
 
-use crate::platform;
+use crate::platform::{self, Storage};
 
 /// What wsl.exe wrote, or its own words when it failed.
 fn check(output: Output) -> Result<String, String> {
@@ -58,6 +59,11 @@ pub trait Runner: Send + Sync {
     fn has_distros(&self) -> bool {
         platform::has_distros()
     }
+
+    /// Where a distribution is stored.
+    fn storage(&self, distro: &str) -> Storage {
+        platform::storage(distro)
+    }
 }
 
 /// A distribution registered with WSL.
@@ -70,10 +76,12 @@ pub struct Distro {
     pub is_default: bool,
     /// Folder that holds its files.
     pub location: Option<String>,
-    /// Size of its virtual disk file.
+    /// What its virtual disk file takes on the drive.
     pub disk_bytes: Option<u64>,
     /// Its virtual disk file; none for WSL 1.
     pub disk_file: Option<PathBuf>,
+    /// Whether the disk file gives freed space back to Windows by itself.
+    pub sparse: bool,
 }
 
 /// The commands DevPilot gives to wsl.exe. They block, so call them from a worker thread.
@@ -121,11 +129,12 @@ impl Wsl {
                     Some(names) => names.lines().any(|name| name.trim().eq_ignore_ascii_case(&distro.name)),
                     None => state == "Running",
                 };
-                let storage = platform::storage(&distro.name);
+                let storage = self.runner.storage(&distro.name);
                 Distro {
                     location: storage.location,
                     disk_bytes: storage.disk_bytes,
                     disk_file: storage.disk_file,
+                    sparse: storage.sparse,
                     ..distro
                 }
             })

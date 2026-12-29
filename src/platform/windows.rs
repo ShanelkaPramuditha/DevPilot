@@ -10,7 +10,9 @@ use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 use windows_sys::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
 use windows_sys::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE};
-use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_SPARSE_FILE, GetDiskFreeSpaceExW};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_SPARSE_FILE, GetCompressedFileSizeW, GetDiskFreeSpaceExW, INVALID_FILE_SIZE,
+};
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
@@ -58,9 +60,9 @@ pub fn storage(name: &str) -> Storage {
         let folder = folder.strip_prefix(r"\\?\").unwrap_or(&folder);
         let file = key.get_string("VhdFileName").unwrap_or("ext4.vhdx".into());
         let file = Path::new(folder).join(file);
-        let disk = std::fs::metadata(&file).ok();
-        let disk_file = disk.is_some().then_some(file);
-        Some(Storage { location: Some(folder.into()), disk_bytes: disk.map(|disk| disk.len()), disk_file })
+        let (disk_bytes, sparse) = (size_on_drive(&file), is_sparse(&file));
+        let disk_file = disk_bytes.is_some().then_some(file);
+        Some(Storage { location: Some(folder.into()), disk_bytes, disk_file, sparse })
     };
     find().unwrap_or_default()
 }
@@ -72,6 +74,18 @@ pub fn has_distros() -> bool {
     };
     let is_distro = |id: String| lxss.open(id).is_ok_and(|key| key.get_string("DistributionName").is_ok());
     lxss.keys().is_ok_and(|mut ids| ids.any(is_distro))
+}
+
+/// What a file takes on its drive: less than its length when it is sparse, compressed or only online.
+/// `None` when there is no such file.
+pub fn size_on_drive(file: &Path) -> Option<u64> {
+    let length = std::fs::metadata(file).ok()?.len();
+    let path = wide(file);
+    let mut high = 0;
+    // SAFETY: the path ends with a zero and `high` outlives the call.
+    let low = unsafe { GetCompressedFileSizeW(path.as_ptr(), &mut high) };
+    // This value is also the lower half of some real sizes, but then the length is close to it.
+    Some(if low == INVALID_FILE_SIZE { length } else { u64::from(high) << 32 | u64::from(low) })
 }
 
 /// Whether a disk file gives freed space back to Windows.

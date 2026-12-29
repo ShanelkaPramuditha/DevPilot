@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use devpilot::platform::Storage;
 use devpilot::preferences::{Preferences, StartupWindow};
 use devpilot::ui::App;
 use eframe::egui::accesskit::Role::{CheckBox, TextInput};
@@ -14,7 +15,7 @@ use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Key, Modifiers, Vec2, ViewportEvent, ViewportId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use support::{failed, ok, wsl};
+use support::{failed, ok, wsl, wsl_with_disks};
 
 const LIST: &str = "  NAME      STATE           VERSION\n\
                     * Ubuntu    Running         2\n\
@@ -238,7 +239,7 @@ fn a_tool_is_installed_in_a_distribution() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num6);
     // What winget finds, if there is one, depends on the PC.
     wait(&mut harness, "the end of the check", |h| {
         h.query_by_value("Windows (winget)").is_some() && h.query_by_label("Checking installed tools...").is_none()
@@ -305,7 +306,7 @@ fn remote_access_says_what_is_missing() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Turn on the SSH server");
     wait_for(&mut harness, "Not set up");
     harness.get_by_label("Set Up SSH Server").click();
@@ -337,7 +338,7 @@ fn shutting_down_does_not_start_the_distribution_again() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Not set up");
 
     harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
@@ -370,7 +371,7 @@ fn remote_access_leaves_docker_desktop_alone() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "docker-desktop, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Not set up");
     let calls = calls.lock().unwrap();
     assert!(calls.iter().any(|call| call.contains("--distribution Debian")), "{calls:?}");
@@ -412,7 +413,7 @@ fn a_key_form_stays_open_while_something_else_runs() {
         ok(LIST)
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num7);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num8);
     wait_for(&mut harness, "Generate Key...");
     harness.get_by_label("Generate Key...").click();
     wait_for(&mut harness, "Generate an SSH key");
@@ -439,7 +440,7 @@ fn a_key_form_stays_open_while_something_else_runs() {
 fn the_buttons_of_a_form_fit_in_a_small_window() {
     let (mut harness, _) = sized_app(SMALL, |_, _| ok(LIST));
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num7);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num8);
     wait_for(&mut harness, "Generate Key...");
     harness.get_by_label("Generate Key...").click();
     wait_for(&mut harness, "Generate an SSH key");
@@ -507,7 +508,7 @@ fn a_distribution_that_runs_already_is_kept_running_too() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Not set up");
     harness.get_by_role_and_label(CheckBox, "Keep Ubuntu running").click();
     harness.run_steps(3);
@@ -527,7 +528,7 @@ fn remote_access_does_not_claim_a_port_it_could_not_read() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Repair and Restart");
     assert!(harness.query_by_label_contains("Running on port 2022 ·").is_none());
 }
@@ -623,7 +624,7 @@ fn a_short_message_is_seen_while_something_runs() {
     wait_for(&mut harness, "Ubuntu, running");
     harness.get_by_label("Stop Ubuntu").click();
     wait_for(&mut harness, "Stopping Ubuntu...");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Copy ssh dev@pc");
     harness.get_by_label("Copy ssh dev@pc").scroll_to_me();
     harness.run_steps(5);
@@ -638,3 +639,71 @@ fn a_short_message_is_seen_while_something_runs() {
 
 const CONNECTED: &str = "pm|apt-get\nsystemd|yes\nsshd|no\nsshrunning|no\ntailscale|yes\n--- tailscale ---\n\
                          {\"BackendState\": \"Running\", \"Self\": {\"DNSName\": \"pc.tail.ts.net.\"}}\n";
+
+const GB: u64 = 1 << 30;
+
+/// The Storage page with a disk file of 60 GB that has 1 GB of files and shrinks to 20 GB.
+fn storage_page(version: &'static str, in_use: bool) -> (Harness<'static>, Calls) {
+    let shrunk = Arc::new(AtomicBool::new(false));
+    let is_shrunk = shrunk.clone();
+    let is_down = AtomicBool::new(false);
+    let answer = move |args: &[&str], stdin: &str| match args {
+        ["--version"] => ok(version),
+        ["--shutdown"] => {
+            is_down.store(true, Ordering::Relaxed);
+            ok("")
+        }
+        ["--manage", _, "--compact"] if in_use && !is_down.load(Ordering::Relaxed) => {
+            failed("Error code: Wsl/ERROR_SHARING_VIOLATION")
+        }
+        ["--manage", _, "--compact"] => {
+            shrunk.store(true, Ordering::Relaxed);
+            ok("")
+        }
+        _ if stdin.contains("df ") => ok("1048576\n"),
+        _ => ok(LIST),
+    };
+    let (wsl, calls) = wsl_with_disks(answer, move |_| Storage {
+        disk_bytes: Some(if is_shrunk.load(Ordering::Relaxed) { 20 } else { 60 } * GB),
+        ..Default::default()
+    });
+    let mut app = App::new(wsl, None, None);
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "Ubuntu, 60.0 GB");
+    (harness, calls)
+}
+
+#[test]
+fn a_disk_is_shrunk_after_a_question() {
+    let (mut harness, calls) = storage_page("WSL version: 3.0.1.0\n", false);
+    wait_for(&mut harness, "About 59.0 GB to get back");
+    wait_for(&mut harness, "start it to see how much can come back");
+    harness.get_by_label("Shrink Ubuntu").click();
+    wait_for(&mut harness, "Shrink the disk of Ubuntu?");
+    assert!(!called(&calls, "--terminate Ubuntu"));
+    harness.get_by_label("Stop and Shrink").click();
+    wait_for(&mut harness, "Windows got 40.0 GB back from Ubuntu.");
+    wait_for(&mut harness, "Ubuntu, 20.0 GB");
+}
+
+#[test]
+fn shutting_down_for_a_disk_in_use_is_asked_first() {
+    let (mut harness, calls) = storage_page("WSL version: 3.0.1.0\n", true);
+    harness.get_by_label("Shrink Ubuntu").click();
+    wait_for(&mut harness, "Stop and Shrink");
+    harness.get_by_label("Stop and Shrink").click();
+    wait_for(&mut harness, "Shut down WSL and try again?");
+    assert!(!called(&calls, "--shutdown"));
+    harness.get_by_label("Shut Down and Shrink").click();
+    wait_for(&mut harness, "Windows got 40.0 GB back from Ubuntu.");
+}
+
+#[test]
+fn an_old_wsl_has_to_be_updated_to_shrink() {
+    let (harness, _) = storage_page("WSL version: 2.7.0.0\n", false);
+    assert!(harness.get_by_label("Shrink Ubuntu").accesskit_node().is_disabled());
+    assert!(harness.query_by_label("Your version of WSL cannot shrink disk files yet.").is_some());
+    assert!(harness.query_by_label("Update WSL").is_some());
+}

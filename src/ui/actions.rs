@@ -26,6 +26,8 @@ pub enum Action {
     Settings(String),
     /// To the other WSL version, 1 or 2.
     Convert(String, u8),
+    /// Makes the disk file smaller.
+    Shrink(String),
     Clone(String),
     Export(String),
     Unregister(String),
@@ -61,8 +63,11 @@ impl Action {
             Action::Convert(name(), if distro.version == 2 { 1 } else { 2 }),
             Action::Clone(name()),
             Action::Export(name()),
-            Action::Unregister(name()),
         ]);
+        if distro.version == 2 && !distro.sparse {
+            all.push(Action::Shrink(name()));
+        }
+        all.push(Action::Unregister(name()));
         all
     }
 
@@ -87,7 +92,7 @@ impl Action {
             Action::SetDefault(_) => icons::STAR,
             Action::Mounts(_) => icons::DISK,
             Action::Settings(_) | Action::SharedSettings => icons::GEAR,
-            Action::Convert(..) => icons::CONVERT,
+            Action::Convert(..) | Action::Shrink(_) => icons::CONVERT,
             Action::Clone(_) => icons::COPY,
             Action::Export(_) => icons::EXPORT,
             Action::Unregister(_) => icons::TRASH,
@@ -112,6 +117,7 @@ impl Action {
             Action::Settings(_) => "Settings...",
             Action::Convert(_, 1) => "Convert to WSL 1",
             Action::Convert(..) => "Convert to WSL 2",
+            Action::Shrink(_) => "Shrink Disk...",
             Action::Clone(_) => "Clone...",
             Action::Export(_) => "Export...",
             Action::Unregister(_) => "Unregister...",
@@ -144,6 +150,15 @@ impl App {
                 format!("Convert {name} to WSL {version}?"),
                 "This can take several minutes and the distribution will be stopped.".into(),
                 format!("Convert {name}"),
+            ),
+            Action::Shrink(name) => (
+                format!("Shrink the disk of {name}?"),
+                format!(
+                    "{name} will be stopped first, and programs running in it will be closed. Its disk file is checked \
+                     and made as small as its files allow, which can take several minutes. Do not turn off the PC \
+                     meanwhile. Nothing in {name} is deleted."
+                ),
+                "Stop and Shrink".into(),
             ),
             Action::Unregister(name) => (
                 format!("Unregister {name}?"),
@@ -203,6 +218,7 @@ impl App {
                 let done = format!("{name} was unregistered");
                 self.change(ctx, format!("Unregistering {name}..."), done, move |wsl| wsl.unregister(&name));
             }
+            Action::Shrink(name) => self.shrink(ctx, name, false),
             Action::InstallWsl => self.operate(
                 ctx,
                 "Installing WSL. Follow the console window...",
