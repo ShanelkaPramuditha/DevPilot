@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use eframe::egui;
 
+use super::cleanup::{CleanUpDialog, Place};
 use super::copies::{CloneForm, ImportForm};
 use super::icons;
 use super::mounts::MountsDialog;
 use super::settings::SettingsDialog;
 use super::{App, Dialog, Message};
 use crate::platform;
-use crate::wsl::Distro;
+use crate::wsl::{Distro, Wsl};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -26,6 +27,11 @@ pub enum Action {
     Settings(String),
     /// To the other WSL version, 1 or 2.
     Convert(String, u8),
+    /// Deletes caches in it.
+    CleanUp(String),
+    CleanUpWindows,
+    /// Makes the disk file smaller.
+    Shrink(String),
     Clone(String),
     Export(String),
     Unregister(String),
@@ -61,14 +67,25 @@ impl Action {
             Action::Convert(name(), if distro.version == 2 { 1 } else { 2 }),
             Action::Clone(name()),
             Action::Export(name()),
-            Action::Unregister(name()),
+            Action::CleanUp(name()),
         ]);
+        if distro.version == 2 && !distro.sparse {
+            all.push(Action::Shrink(name()));
+        }
+        all.push(Action::Unregister(name()));
         all
     }
 
     /// The actions that are not about one distribution.
-    pub fn general() -> [Action; 5] {
-        [Action::Import, Action::SharedSettings, Action::Shutdown, Action::FreeCache, Action::UpdateWsl]
+    pub fn general() -> [Action; 6] {
+        [
+            Action::Import,
+            Action::SharedSettings,
+            Action::Shutdown,
+            Action::FreeCache,
+            Action::UpdateWsl,
+            Action::CleanUpWindows,
+        ]
     }
 
     /// The ones an item of the Installed page has its own buttons for; the others are in its menu.
@@ -87,7 +104,7 @@ impl Action {
             Action::SetDefault(_) => icons::STAR,
             Action::Mounts(_) => icons::DISK,
             Action::Settings(_) | Action::SharedSettings => icons::GEAR,
-            Action::Convert(..) => icons::CONVERT,
+            Action::Convert(..) | Action::Shrink(_) => icons::CONVERT,
             Action::Clone(_) => icons::COPY,
             Action::Export(_) => icons::EXPORT,
             Action::Unregister(_) => icons::TRASH,
@@ -95,7 +112,7 @@ impl Action {
             Action::Import => icons::IMPORT,
             Action::UpdateWsl => icons::UPDATE,
             Action::Shutdown => icons::POWER,
-            Action::FreeCache => icons::BROOM,
+            Action::FreeCache | Action::CleanUp(_) | Action::CleanUpWindows => icons::BROOM,
         }
     }
 
@@ -112,6 +129,9 @@ impl Action {
             Action::Settings(_) => "Settings...",
             Action::Convert(_, 1) => "Convert to WSL 1",
             Action::Convert(..) => "Convert to WSL 2",
+            Action::CleanUp(_) => "Clean Up...",
+            Action::CleanUpWindows => "Clean Up Windows...",
+            Action::Shrink(_) => "Shrink Disk...",
             Action::Clone(_) => "Clone...",
             Action::Export(_) => "Export...",
             Action::Unregister(_) => "Unregister...",
@@ -144,6 +164,15 @@ impl App {
                 format!("Convert {name} to WSL {version}?"),
                 "This can take several minutes and the distribution will be stopped.".into(),
                 format!("Convert {name}"),
+            ),
+            Action::Shrink(name) => (
+                format!("Shrink the disk of {name}?"),
+                format!(
+                    "{name} will be stopped first, and programs running in it will be closed. Its disk file is checked \
+                     and made as small as its files allow, which can take several minutes. Do not turn off the PC \
+                     meanwhile. Nothing in {name} is deleted."
+                ),
+                "Stop and Shrink".into(),
             ),
             Action::Unregister(name) => (
                 format!("Unregister {name}?"),
@@ -197,12 +226,15 @@ impl App {
             Action::Convert(name, version) => {
                 let busy = format!("Converting {name} to WSL {version}... this can take several minutes.");
                 let done = format!("{name} uses WSL {version}");
-                self.change(ctx, busy, done, move |wsl| wsl.set_version(&name, version));
+                self.change_stopped(ctx, name, busy, done, move |wsl, name| wsl.set_version(name, version));
             }
             Action::Unregister(name) => {
                 let done = format!("{name} was unregistered");
                 self.change(ctx, format!("Unregistering {name}..."), done, move |wsl| wsl.unregister(&name));
             }
+            Action::CleanUp(name) => CleanUpDialog::open(self, ctx, Place::Distro(name)),
+            Action::CleanUpWindows => CleanUpDialog::open(self, ctx, Place::Windows),
+            Action::Shrink(name) => self.shrink(ctx, name, false, String::new()),
             Action::InstallWsl => self.operate(
                 ctx,
                 "Installing WSL. Follow the console window...",
@@ -220,8 +252,13 @@ impl App {
                 },
             ),
             Action::UpdateWsl => {
-                let update =
-                    |_: &crate::wsl::Wsl| platform::update_wsl()?.wait().map(drop).map_err(|error| error.to_string());
+                let keep = self.settings.keep_running.clone();
+                let update = move |wsl: &Wsl| {
+                    // It stops all distributions.
+                    wsl.keeping(None, &keep, |_| {
+                        platform::update_wsl()?.wait().map(drop).map_err(|error| error.to_string())
+                    })
+                };
                 self.operate(ctx, "Updating WSL. Follow the console window...", update, |app, ctx, ()| {
                     app.check_wsl_version(ctx);
                 });
@@ -256,9 +293,22 @@ impl App {
         ctx: &egui::Context,
         busy: String,
         done: String,
-        task: impl FnOnce(&crate::wsl::Wsl) -> Result<(), String> + Send + 'static,
+        task: impl FnOnce(&Wsl) -> Result<(), String> + Send + 'static,
     ) {
         self.operate(ctx, &busy, task, |app, _, ()| app.status = done);
+    }
+
+    /// The same for a command that stops the distribution. One that is kept running starts again afterwards.
+    pub(super) fn change_stopped(
+        &mut self,
+        ctx: &egui::Context,
+        name: String,
+        busy: String,
+        done: String,
+        task: impl FnOnce(&Wsl, &str) -> Result<(), String> + Send + 'static,
+    ) {
+        let keep = self.settings.keep_running.clone();
+        self.change(ctx, busy, done, move |wsl| wsl.keeping(Some(&name), &keep, |wsl| task(wsl, &name)));
     }
 
     /// Follows a window that was opened: the distribution starts with it, and may stop or be new

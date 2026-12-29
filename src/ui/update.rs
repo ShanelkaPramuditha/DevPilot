@@ -180,7 +180,11 @@ impl UpdateDialog {
             let received = &download.received;
             let result =
                 updates::download(&release, |bytes| received.store(bytes, Ordering::Relaxed), &download.cancel)
-                    .and_then(|setup| updates::install(&setup, kind));
+                    // It can also be cancelled while the finished download is checked.
+                    .and_then(|setup| match download.cancel.load(Ordering::Relaxed) {
+                        true => Err(CANCELLED.into()),
+                        false => updates::install(&setup, kind),
+                    });
             Message::Then(Box::new(move |app, _| match result {
                 // The setup replaces the files and starts DevPilot again.
                 Ok(()) => app.exit(),

@@ -27,9 +27,26 @@ pub use stand_ins::*;
 #[derive(Default)]
 pub struct Storage {
     pub location: Option<String>,
+    /// What the virtual disk takes on the drive.
     pub disk_bytes: Option<u64>,
     /// The virtual disk; none for WSL 1.
     pub disk_file: Option<PathBuf>,
+    /// Whether the virtual disk gives freed space back to Windows.
+    pub sparse: bool,
+}
+
+/// A drive with a letter, and its size and free space.
+pub struct Drive {
+    /// Such as "C:\\".
+    pub root: String,
+    pub total: u64,
+    pub free: u64,
+}
+
+/// Folders of Windows and of installed programs.
+pub fn system_folders() -> Vec<PathBuf> {
+    let variables = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"];
+    variables.iter().filter_map(std::env::var_os).map(PathBuf::from).filter(|folder| folder.is_absolute()).collect()
 }
 
 /// A window of the operating system in which the user chooses a file or folder.

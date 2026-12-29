@@ -5,7 +5,8 @@
 DevPilot is a small, fast Windows desktop app (written in Rust) for developers who work with WSL:
 
 - **WSL:** install WSL and Linux distributions; start, stop, restart, clone, export/import and configure them
-  (wsl.conf, .wslconfig resource limits, disk size); mount Windows folders; live CPU, memory, disk and port usage.
+  (wsl.conf, .wslconfig resource limits, disk size); mount Windows folders; live CPU, memory, disk and port usage;
+  shrink disk files that only grow, and clean up caches in Linux and Windows.
 - **Dev tools:** install and update Git, Docker, Node.js, Python, .NET, Go, Rust, Java and more, on Windows
   (winget) or inside a distribution (apt, dnf, pacman, zypper).
 - **SSH:** manage hosts in your SSH config, connect and test connections; generate and manage SSH keys and ssh-agent.
@@ -38,6 +39,7 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 | **Installed** | Right-click a distribution for every action; double-click it to open a terminal |
 | **Available** | Install a distribution from the WSL catalog |
 | **Usage** | See live CPU, memory, disk, processes and ports; free cached memory |
+| **Storage** | See what the disk file of each distribution takes, and shrink it to give free space back to Windows; clean up caches and old files in Windows or a distribution; explore what fills a drive, a folder or a distribution |
 | **Remote Access** | Follow three steps: an SSH server, access from your network, Tailscale |
 | **Dev Tools** | Choose Windows or a distribution at the top, then install, update or remove tools |
 | **SSH**, **SSH Keys** | Manage the hosts in your SSH config, your key pairs and ssh-agent |
@@ -50,7 +52,7 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 | Ctrl+K or Ctrl+Shift+P | Command palette: find any page, action, distribution or SSH host |
 | Ctrl+, | Settings |
 | F5 | Refresh |
-| Ctrl+1 to Ctrl+7 | The pages, in the order of the sidebar |
+| Ctrl+1 to Ctrl+8 | The pages, in the order of the sidebar |
 | Ctrl+F | Search available distributions |
 | Enter | Open a terminal in the selected distribution (Installed page) |
 
@@ -75,8 +77,8 @@ Apart from its own preferences, DevPilot changes your PC and distributions only 
 | Windows network settings | Network set to private, if you click **Make Private** on the Remote Access page | No |
 | Windows startup apps | Entry that starts DevPilot when you sign in | No |
 
-Uninstalling DevPilot leaves all of these in place. Before you uninstall, turn off **Start DevPilot when I sign in to
-Windows** on the Settings page, and click **Remove** in step 2 of the Remote Access page if you allowed access from your network.
+Uninstalling DevPilot removes the startup entry of the user who uninstalls it, and leaves the rest in place. Before you
+uninstall, click **Remove** in step 2 of the Remote Access page if you allowed access from your network.
 **Remove** does not undo **Make Private**: to do that, set the network back to public in Windows Settings.
 
 If you turned on ssh-agent and no longer want it, run this in PowerShell as administrator:
@@ -123,7 +125,9 @@ assets/                      The icon, the logo and the icon font
 src/
   main.rs                    Opens the window
   core/                      Formatting, fuzzy search, versions and INI files
-  wsl/                       Everything that talks to wsl.exe: distributions, settings, mounts, usage, findings, the catalog
+  wsl/                       Everything that talks to wsl.exe: distributions, settings, mounts, usage, storage, findings, the catalog
+  cleanup/                   Caches and old files that can be deleted, in a distribution and in Windows
+  explore/                   What fills a drive, a folder or a distribution
   tools/                     Developer tools: the list, winget, and package managers in Linux
   ssh/                       The SSH config and keys
   remote/                    Remote access: the SSH server and Tailscale in Linux, the network of Windows

@@ -7,14 +7,15 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use devpilot::platform::Storage;
 use devpilot::preferences::{Preferences, StartupWindow};
 use devpilot::ui::App;
-use eframe::egui::accesskit::Role::{CheckBox, TextInput};
+use eframe::egui::accesskit::Role::{CheckBox, MultilineTextInput, TextInput};
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Key, Modifiers, Vec2, ViewportEvent, ViewportId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use support::{failed, ok, wsl};
+use support::{failed, ok, wsl, wsl_with_disks, wsl_with_distros};
 
 const LIST: &str = "  NAME      STATE           VERSION\n\
                     * Ubuntu    Running         2\n\
@@ -238,7 +239,7 @@ fn a_tool_is_installed_in_a_distribution() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num6);
     // What winget finds, if there is one, depends on the PC.
     wait(&mut harness, "the end of the check", |h| {
         h.query_by_value("Windows (winget)").is_some() && h.query_by_label("Checking installed tools...").is_none()
@@ -305,7 +306,7 @@ fn remote_access_says_what_is_missing() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Turn on the SSH server");
     wait_for(&mut harness, "Not set up");
     harness.get_by_label("Set Up SSH Server").click();
@@ -337,7 +338,7 @@ fn shutting_down_does_not_start_the_distribution_again() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Not set up");
 
     harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
@@ -370,7 +371,7 @@ fn remote_access_leaves_docker_desktop_alone() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "docker-desktop, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Not set up");
     let calls = calls.lock().unwrap();
     assert!(calls.iter().any(|call| call.contains("--distribution Debian")), "{calls:?}");
@@ -412,7 +413,7 @@ fn a_key_form_stays_open_while_something_else_runs() {
         ok(LIST)
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num7);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num8);
     wait_for(&mut harness, "Generate Key...");
     harness.get_by_label("Generate Key...").click();
     wait_for(&mut harness, "Generate an SSH key");
@@ -439,7 +440,7 @@ fn a_key_form_stays_open_while_something_else_runs() {
 fn the_buttons_of_a_form_fit_in_a_small_window() {
     let (mut harness, _) = sized_app(SMALL, |_, _| ok(LIST));
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num7);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num8);
     wait_for(&mut harness, "Generate Key...");
     harness.get_by_label("Generate Key...").click();
     wait_for(&mut harness, "Generate an SSH key");
@@ -507,7 +508,7 @@ fn a_distribution_that_runs_already_is_kept_running_too() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Not set up");
     harness.get_by_role_and_label(CheckBox, "Keep Ubuntu running").click();
     harness.run_steps(3);
@@ -527,7 +528,7 @@ fn remote_access_does_not_claim_a_port_it_could_not_read() {
         _ => ok("dev\n"),
     });
     wait_for(&mut harness, "Ubuntu, running");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Repair and Restart");
     assert!(harness.query_by_label_contains("Running on port 2022 ·").is_none());
 }
@@ -623,7 +624,7 @@ fn a_short_message_is_seen_while_something_runs() {
     wait_for(&mut harness, "Ubuntu, running");
     harness.get_by_label("Stop Ubuntu").click();
     wait_for(&mut harness, "Stopping Ubuntu...");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
     wait_for(&mut harness, "Copy ssh dev@pc");
     harness.get_by_label("Copy ssh dev@pc").scroll_to_me();
     harness.run_steps(5);
@@ -638,3 +639,272 @@ fn a_short_message_is_seen_while_something_runs() {
 
 const CONNECTED: &str = "pm|apt-get\nsystemd|yes\nsshd|no\nsshrunning|no\ntailscale|yes\n--- tailscale ---\n\
                          {\"BackendState\": \"Running\", \"Self\": {\"DNSName\": \"pc.tail.ts.net.\"}}\n";
+
+const GB: u64 = 1 << 30;
+
+/// The Storage page with a disk file of 60 GB that has 1 GB of files and shrinks to 20 GB.
+fn storage_page(version: &'static str, in_use: bool) -> (Harness<'static>, Calls) {
+    let shrunk = Arc::new(AtomicBool::new(false));
+    let is_shrunk = shrunk.clone();
+    let is_down = AtomicBool::new(false);
+    let answer = move |args: &[&str], stdin: &str| match args {
+        ["--version"] => ok(version),
+        ["--shutdown"] => {
+            is_down.store(true, Ordering::Relaxed);
+            ok("")
+        }
+        ["--manage", _, "--compact"] if in_use && !is_down.load(Ordering::Relaxed) => {
+            failed("Error code: Wsl/ERROR_SHARING_VIOLATION")
+        }
+        ["--manage", _, "--compact"] => {
+            shrunk.store(true, Ordering::Relaxed);
+            ok("")
+        }
+        _ if stdin.contains("df ") => ok("1048576\n"),
+        _ => ok(LIST),
+    };
+    let (wsl, calls) = wsl_with_disks(answer, move |_| Storage {
+        disk_bytes: Some(if is_shrunk.load(Ordering::Relaxed) { 20 } else { 60 } * GB),
+        ..Default::default()
+    });
+    let mut app = App::new(wsl, None, None);
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "Ubuntu, 60.0 GB");
+    (harness, calls)
+}
+
+#[test]
+fn a_disk_is_shrunk_after_a_question() {
+    let (mut harness, calls) = storage_page("WSL version: 3.0.1.0\n", false);
+    wait_for(&mut harness, "About 59.0 GB to get back");
+    wait_for(&mut harness, "start it to see how much can come back");
+    harness.get_by_label("Shrink Ubuntu").click();
+    wait_for(&mut harness, "Shrink the disk of Ubuntu?");
+    assert!(!called(&calls, "--terminate Ubuntu"));
+    harness.get_by_label("Stop and Shrink").click();
+    wait_for(&mut harness, "Windows got 40.0 GB back from Ubuntu.");
+    wait_for(&mut harness, "Ubuntu, 20.0 GB");
+}
+
+#[test]
+fn shutting_down_for_a_disk_in_use_is_asked_first() {
+    let (mut harness, calls) = storage_page("WSL version: 3.0.1.0\n", true);
+    harness.get_by_label("Shrink Ubuntu").click();
+    wait_for(&mut harness, "Stop and Shrink");
+    harness.get_by_label("Stop and Shrink").click();
+    wait_for(&mut harness, "Shut down WSL and try again?");
+    assert!(!called(&calls, "--shutdown"));
+    harness.get_by_label("Shut Down and Shrink").click();
+    wait_for(&mut harness, "Windows got 40.0 GB back from Ubuntu.");
+}
+
+#[test]
+fn an_old_wsl_has_to_be_updated_to_shrink() {
+    let (harness, _) = storage_page("WSL version: 2.7.0.0\n", false);
+    assert!(harness.get_by_label("Shrink Ubuntu").accesskit_node().is_disabled());
+    assert!(harness.query_by_label("Your version of WSL cannot shrink disk files yet.").is_some());
+    assert!(harness.query_by_label("Update WSL").is_some());
+}
+
+#[test]
+fn cleaning_up_asks_first_and_then_shrinks() {
+    let (mut harness, calls) = app(|args, _| match args {
+        ["--version"] => ok("WSL version: 3.0.1.0\n"),
+        ["--list", ..] => ok(LIST),
+        _ if args.contains(&"measure") && args.contains(&"root") => ok("docker Images|2GB (100%)\n"),
+        _ if args.contains(&"measure") => ok("found npm 3145728\n"),
+        _ => ok(""),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "Clean up Ubuntu");
+    harness.get_by_label("Clean up Ubuntu").click();
+    // What cannot be downloaded again so easily is not chosen.
+    wait_for(&mut harness, "3.0 GB chosen");
+    let is_chosen = |h: &Harness, title| h.get_by_role_and_label(CheckBox, title).accesskit_node().toggled();
+    assert_eq!(is_chosen(&harness, "npm cache"), Some(Toggled::True));
+    assert_eq!(is_chosen(&harness, "Unused Docker images"), Some(Toggled::False));
+
+    harness.get_by_label("Clean Up and Shrink").click();
+    wait_for(&mut harness, "Delete 3.0 GB from Ubuntu?");
+    assert!(!calls.lock().unwrap().iter().any(|call| call.contains("clean")));
+    harness.get_by_label("Delete and Shrink").click();
+    wait(&mut harness, "the shrinking", |_| called(&calls, "--manage Ubuntu --compact"));
+    let calls = calls.lock().unwrap();
+    let cleaned = calls.iter().position(|call| call.ends_with("clean npm")).unwrap();
+    assert!(cleaned < calls.iter().position(|call| call == "--terminate Ubuntu").unwrap());
+    assert!(!calls.iter().any(|call| call.contains("clean docker")));
+    drop(calls);
+    wait_for(&mut harness, "Nothing was freed in Ubuntu. The disk file of Ubuntu is already as small as it can be.");
+}
+
+/// The explorer with the result of a scanned folder: videos/film.mp4 has 4 MB, backup.zip 2 MB.
+fn explorer(name: &str) -> (Harness<'static>, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("devpilot-ui-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("videos")).unwrap();
+    std::fs::write(root.join("videos/film.mp4"), vec![7; 4 << 20]).unwrap();
+    std::fs::write(root.join("backup.zip"), vec![7; 2 << 20]).unwrap();
+
+    let (mut harness, _) = app(|_, _| ok(LIST));
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.run_steps(3);
+    harness.get_by_label("Explore").click();
+    harness.run_steps(3);
+    harness.get_by_role(TextInput).focus();
+    harness.run_steps(2);
+    harness.get_by_role(TextInput).type_text(&root.to_string_lossy());
+    harness.run_steps(2);
+    harness.get_by_label("Scan the folder").click();
+    wait_for(&mut harness, "videos, folder, 4 MB");
+    (harness, root)
+}
+
+#[test]
+fn the_explorer_shows_what_fills_a_folder() {
+    let (mut harness, root) = explorer("explore");
+    assert!(harness.query_by_label("backup.zip, 2 MB").is_some());
+    harness.get_by_label("videos, folder, 4 MB").click();
+    harness.run_steps(2);
+    harness.get_by_label("Open the selected folder").click();
+    wait_for(&mut harness, "film.mp4, 4 MB");
+    assert!(harness.query_by_label("backup.zip, 2 MB").is_none());
+    harness.get_by_label("Largest Files").click();
+    wait_for(&mut harness, "backup.zip, 2 MB, in ");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn deleting_from_the_explorer_asks_first() {
+    let (mut harness, root) = explorer("delete");
+    assert!(harness.get_by_label("Delete...").accesskit_node().is_disabled());
+    harness.get_by_label("backup.zip, 2 MB").click();
+    harness.run_steps(2);
+    harness.get_by_label("Delete...").click();
+    wait_for(&mut harness, "Delete backup.zip (2 MB)?");
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(3);
+    assert!(root.join("backup.zip").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_distribution_can_be_explored_but_not_changed() {
+    let (mut harness, _) = app(|args, stdin| match args {
+        _ if stdin.contains("du -akx") => ok("f 3072 /home/film.mp4\nd 3072 /home\nd 3072 /\n"),
+        _ => ok(LIST),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.run_steps(3);
+    harness.get_by_label("Explore").click();
+    wait_for(&mut harness, "Scan Ubuntu");
+    // Scanning would start Debian.
+    assert!(harness.query_by_label("Scan Debian").is_none());
+    harness.get_by_label("Scan Ubuntu").click();
+    wait_for(&mut harness, "home, folder, 3 MB");
+    assert!(harness.query_by_label("Show in File Explorer").is_some());
+    assert!(harness.query_by_label("Delete...").is_none());
+}
+
+#[test]
+fn windows_can_be_cleaned_up_when_wsl_does_not_answer() {
+    let (wsl, _) = wsl_with_disks(|_, _| failed("The service does not answer."), |_| Storage::default());
+    let mut app = App::new(wsl, None, None);
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    harness.run_steps(3);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    harness.run_steps(5);
+    assert!(harness.query_by_label("Clean up Windows").is_some());
+}
+
+#[test]
+fn a_page_that_starts_a_distribution_waits_until_the_window_is_seen() {
+    let settings = std::env::temp_dir().join(format!("devpilot-unseen-{}.json", std::process::id()));
+    Preferences { start_page: Some("Remote Access".into()), ..Default::default() }.save(Some(&settings)).unwrap();
+    let (wsl, calls) = wsl(|args, stdin| match args {
+        ["--list", ..] => ok(LIST),
+        _ if stdin.contains("pgrep -x sshd") => ok("pm|apt-get\nsystemd|yes\nsshd|no\nsshrunning|no\n"),
+        _ => ok("dev\n"),
+    });
+    let mut app = App::new(wsl, Some(settings.clone()), None);
+    let mut started = false;
+    let mut harness = Harness::builder().build_ui(move |ui| {
+        if !std::mem::replace(&mut started, true) {
+            app.start(ui.ctx(), StartupWindow::Minimized);
+        }
+        app.show(ui);
+    });
+    wait(&mut harness, "the list", |_| called(&calls, "--list --verbose"));
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(10));
+        harness.step();
+    }
+    assert!(!calls.lock().unwrap().iter().any(|call| call.contains("--distribution")), "{:?}", calls.lock().unwrap());
+
+    harness.input_mut().viewports.get_mut(&ViewportId::ROOT).unwrap().focused = Some(true);
+    wait_for(&mut harness, "Not set up");
+    std::fs::remove_file(settings).unwrap();
+}
+
+#[test]
+fn a_distribution_that_is_kept_running_is_started_again_after_a_conversion() {
+    let settings = std::env::temp_dir().join(format!("devpilot-again-{}.json", std::process::id()));
+    Preferences { keep_running: vec!["Ubuntu".into()], ..Default::default() }.save(Some(&settings)).unwrap();
+    let (wsl, calls) = wsl(|_, _| ok(LIST));
+    let mut app = App::new(wsl, Some(settings.clone()), None);
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    wait_for(&mut harness, "Ubuntu, running");
+    choose_more(&mut harness, "Ubuntu", "Convert to WSL 1");
+    wait_for(&mut harness, "Convert Ubuntu to WSL 1?");
+    harness.get_by_label("Convert Ubuntu").click();
+    wait_for(&mut harness, "Ubuntu uses WSL 1");
+    let calls = calls.lock().unwrap();
+    let converted = calls.iter().position(|call| call == "--set-version Ubuntu 1").unwrap();
+    assert!(calls[converted..].iter().any(|call| call.contains("sleep infinity")), "{calls:?}");
+    std::fs::remove_file(settings).unwrap();
+}
+
+#[test]
+fn a_restarted_distribution_starts_also_when_another_one_does_not() {
+    const BOTH: &str = "  NAME      STATE           VERSION\n\
+                        * Ubuntu    Running         2\n\
+                        \x20 Debian    Running         2\n";
+    let folder = std::env::temp_dir().join(format!("devpilot-restart-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let settings = folder.join("settings.json");
+    Preferences { keep_running: vec!["Debian".into()], ..Default::default() }.save(Some(&settings)).unwrap();
+    let is_broken = AtomicBool::new(false);
+    let (wsl, calls) = wsl_with_distros(move |args, _| match args {
+        ["--shutdown"] => {
+            is_broken.store(true, Ordering::Relaxed);
+            ok("")
+        }
+        // Once, while Debian starts.
+        ["--list", ..] if is_broken.swap(false, Ordering::Relaxed) => failed("Debian is damaged."),
+        ["--list", ..] => ok(BOTH),
+        _ => ok(""),
+    });
+    let mut app = App::new(wsl, Some(settings), Some(folder.join(".wslconfig")));
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    wait_for(&mut harness, "Ubuntu, running");
+    choose_more(&mut harness, "Ubuntu", "Settings...");
+    wait_for(&mut harness, "Config files");
+    harness.run_steps(5);
+    harness.get_by_label("Config files").click();
+    harness.run_steps(3);
+    harness.get_by_label(".wslconfig").click();
+    harness.run_steps(3);
+    let editor = harness.get_by_role(MultilineTextInput);
+    editor.focus();
+    editor.type_text("[wsl2]\nmemory=4GB\n");
+    harness.run_steps(3);
+    harness.get_by_label("Save and Restart").click();
+    wait_for(&mut harness, "Restart WSL?");
+    harness.get_by_label("Save and restart WSL").click();
+    wait(&mut harness, "the start of Ubuntu", |_| called(&calls, "--distribution Ubuntu --exec sleep infinity"));
+    assert!(called(&calls, "--distribution Debian --exec sleep infinity"));
+    std::fs::remove_dir_all(folder).unwrap();
+}

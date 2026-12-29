@@ -4,8 +4,10 @@
 mod actions;
 mod available;
 mod background;
+mod cleanup;
 mod console;
 mod copies;
+mod explore;
 mod icons;
 mod installed;
 mod keys;
@@ -15,6 +17,7 @@ mod palette;
 mod remote;
 mod settings;
 mod ssh;
+mod storage;
 mod theme;
 mod tools;
 mod update;
@@ -43,6 +46,7 @@ enum Page {
     Installed,
     Available,
     Usage,
+    Storage,
     Remote,
     Tools,
     Ssh,
@@ -52,10 +56,11 @@ enum Page {
 
 impl Page {
     /// In the order of the sidebar.
-    const ALL: [Page; 8] = [
+    const ALL: [Page; 9] = [
         Page::Installed,
         Page::Available,
         Page::Usage,
+        Page::Storage,
         Page::Remote,
         Page::Tools,
         Page::Ssh,
@@ -68,6 +73,7 @@ impl Page {
             Page::Installed => "Installed",
             Page::Available => "Available",
             Page::Usage => "Usage",
+            Page::Storage => "Storage",
             Page::Remote => "Remote Access",
             Page::Tools => "Dev Tools",
             Page::Ssh => "SSH",
@@ -81,6 +87,7 @@ impl Page {
             Page::Installed => "The Linux distributions on this PC.",
             Page::Available => "Distributions you can install.",
             Page::Usage => "Live CPU, memory, disk and ports of the running distributions.",
+            Page::Storage => "What takes space on this PC, and how to get it back.",
             Page::Remote => "Reach a distribution from other computers, on your network or from anywhere.",
             Page::Tools => "Install, update and remove developer tools on Windows or inside a distribution.",
             Page::Ssh => "Servers you connect to by name, from your SSH config file.",
@@ -104,6 +111,7 @@ impl Page {
             Page::Installed => icons::CUBE,
             Page::Available => icons::DOWNLOAD,
             Page::Usage => icons::CHART,
+            Page::Storage => icons::DISK,
             Page::Remote => icons::GLOBE,
             Page::Tools => icons::WRENCH,
             Page::Ssh => icons::WINDOW,
@@ -118,10 +126,11 @@ impl Page {
             Page::Installed => Key::Num1,
             Page::Available => Key::Num2,
             Page::Usage => Key::Num3,
-            Page::Remote => Key::Num4,
-            Page::Tools => Key::Num5,
-            Page::Ssh => Key::Num6,
-            Page::Keys => Key::Num7,
+            Page::Storage => Key::Num4,
+            Page::Remote => Key::Num5,
+            Page::Tools => Key::Num6,
+            Page::Ssh => Key::Num7,
+            Page::Keys => Key::Num8,
             Page::Settings => Key::Comma,
         }
     }
@@ -170,6 +179,7 @@ enum Dialog {
     Clone(copies::CloneForm),
     Import(copies::ImportForm),
     Mounts(mounts::MountsDialog),
+    CleanUp(cleanup::CleanUpDialog),
     Settings(Box<settings::SettingsDialog>),
     SshHost(Box<ssh::HostForm>),
     NewKey(Box<keys::KeyForm>),
@@ -205,6 +215,7 @@ pub struct App {
     chosen_entry: Option<String>,
 
     usage: UsagePage,
+    storage: storage::StoragePage,
     remote: remote::RemotePage,
     tools: tools::ToolsPage,
     ssh: ssh::SshPage,
@@ -214,6 +225,9 @@ pub struct App {
     /// The window is only an icon in the notification area.
     hidden: bool,
     minimized: bool,
+    /// Windows started DevPilot, and the window was not opened since. What a page has to ask a distribution
+    /// waits until then, because that would start it.
+    unseen: bool,
     /// Turns watching for remote sessions on and off.
     keep_awake: Option<Sender<bool>>,
     /// Read from Windows when the Settings page needs them.
@@ -268,6 +282,7 @@ impl App {
             focus_search: false,
             chosen_entry: None,
             usage: UsagePage::default(),
+            storage: Default::default(),
             remote: Default::default(),
             tools: Default::default(),
             ssh: Default::default(),
@@ -275,6 +290,7 @@ impl App {
             tray: None,
             hidden: false,
             minimized: false,
+            unseen: false,
             keep_awake: None,
             starts_with_windows: None,
             install_kind: None,
@@ -302,9 +318,17 @@ impl App {
             self.load_ssh();
             let start = self.settings.start_page.as_ref().or(self.settings.last_page.as_ref());
             if let Some(page) = Page::ALL.into_iter().find(|page| start.is_some_and(|start| start == page.title())) {
-                self.open_page(ctx, page);
+                if self.unseen {
+                    (self.page, self.page_chosen) = (page, true);
+                } else {
+                    self.open_page(ctx, page);
+                }
             }
-            self.refresh(ctx);
+            if self.unseen {
+                self.list(ctx);
+            } else {
+                self.refresh(ctx);
+            }
         }
 
         self.follow_window(ctx);
@@ -458,7 +482,7 @@ impl App {
         if !self.page_chosen && nothing_installed {
             self.open_page(ctx, Page::Available);
         }
-        if self.page == Page::Remote && self.remote.needs_loading() {
+        if self.page == Page::Remote && self.remote.needs_loading() && !self.unseen {
             self.load_remote(ctx);
         }
     }
@@ -505,6 +529,7 @@ impl App {
             Page::Available if matches!(self.catalog, Some(Ok(_))) => {}
             Page::Available => self.load_catalog(ctx),
             Page::Usage => self.usage.measure_soon(),
+            Page::Storage => self.load_disks(ctx),
             Page::Remote => self.load_remote(ctx),
             Page::Tools => self.load_tools(ctx),
             Page::Ssh => self.load_ssh(),
@@ -546,6 +571,7 @@ impl App {
             Page::Available if self.catalog.is_none() => self.load_catalog(ctx),
             Page::Available => {}
             Page::Usage => self.usage.measure_soon(),
+            Page::Storage => self.load_disks(ctx),
             Page::Remote => self.load_remote(ctx),
             Page::Tools if self.tools.needs_loading() => self.load_tools(ctx),
             Page::Tools => {}
@@ -742,6 +768,7 @@ impl App {
             Page::Installed => self.installed_page(ui),
             Page::Available => self.available_page(ui),
             Page::Usage => self.usage_page(ui),
+            Page::Storage => self.storage_page(ui),
             Page::Remote => self.remote_page(ui),
             Page::Tools => self.tools_page(ui),
             Page::Ssh => self.ssh_page(ui),
@@ -758,6 +785,7 @@ impl App {
             Dialog::Clone(form) => form.show(self, ctx),
             Dialog::Import(form) => form.show(self, ctx),
             Dialog::Mounts(dialog) => dialog.show(self, ctx),
+            Dialog::CleanUp(dialog) => dialog.show(self, ctx),
             Dialog::Settings(dialog) => dialog.show(self, ctx),
             Dialog::SshHost(form) => form.show(self, ctx),
             Dialog::NewKey(form) => form.show(self, ctx),

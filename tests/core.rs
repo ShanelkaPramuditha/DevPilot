@@ -82,3 +82,29 @@ fn dates_are_in_local_time() {
     assert_eq!(at(1_798_761_599, 19_800), "1 Jan 2027");
     assert_eq!(at(0, -3600), "31 Dec 1969");
 }
+
+#[test]
+fn blocks_of_a_map_fill_the_area_and_match_the_sizes() {
+    use devpilot::core::treemap::layout;
+    let sizes = [600, 600, 400, 300, 200, 200, 100, 1, 0];
+    for area in [[10.0, 20.0, 600.0, 400.0], [0.0, 0.0, 90.0, 900.0]] {
+        let blocks = layout(&sizes, area);
+        let [left, top, width, height] = area;
+        assert_eq!(blocks.len(), sizes.len());
+        for (index, ([x, y, w, h], size)) in blocks.iter().zip(sizes).enumerate() {
+            let expected = width * height * size as f32 / 2401.0;
+            assert!((w * h - expected).abs() < 1.0, "block {index}: {} instead of {expected}", w * h);
+            assert!(*x >= left - 0.01 && *y >= top - 0.01);
+            assert!(x + w <= left + width + 0.01 && y + h <= top + height + 0.01);
+            for [x2, y2, w2, h2] in &blocks[..index] {
+                let (across, down) = ((x + w).min(x2 + w2) - x.max(*x2), (y + h).min(y2 + h2) - y.max(*y2));
+                assert!(across < 0.01 || down < 0.01, "block {index} overlaps another one");
+            }
+            // The ones to compare are no thin strips.
+            assert!(size < 100 || w.max(*h) / w.min(*h) < 4.0, "block {index} is {w} by {h}");
+        }
+    }
+    assert_eq!(layout(&[], [0.0, 0.0, 10.0, 10.0]).len(), 0);
+    assert_eq!(layout(&[5, 5], [0.0; 4]), [[0.0; 4]; 2]);
+    assert_eq!(layout(&[0, 0], [1.0, 2.0, 10.0, 10.0]), [[1.0, 2.0, 0.0, 0.0]; 2]);
+}

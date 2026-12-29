@@ -10,7 +10,7 @@ use crate::updates;
 
 const SHORTCUTS: [(&str, &str); 8] = [
     ("Ctrl+K", "Find any page, action, distribution or SSH host"),
-    ("Ctrl+1 to Ctrl+7", "Open a page, in the order of the sidebar"),
+    ("Ctrl+1 to Ctrl+8", "Open a page, in the order of the sidebar"),
     ("Ctrl+,", "Open the settings"),
     ("Ctrl+F", "Search the available distributions"),
     ("F5", "Refresh"),

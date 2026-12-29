@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{Child, Command, InstallKind, Pick, Storage, TrayEvent};
+use super::{Child, Command, Drive, InstallKind, Pick, Storage, TrayEvent};
 use crate::wsl::Wsl;
 
 const ONLY_WINDOWS: &str = "This only works on Windows.";
@@ -17,6 +17,28 @@ pub fn kill_tree(child: &mut Child) {
 
 pub fn storage(_: &str) -> Storage {
     Storage::default()
+}
+
+pub fn size_on_drive(file: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Some(std::fs::metadata(file).ok()?.blocks() * 512)
+}
+
+pub fn space_of(_: &Path, metadata: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    if metadata.is_symlink() { 0 } else { metadata.blocks() * 512 }
+}
+
+pub fn recycle_bin_size() -> Option<u64> {
+    None
+}
+
+pub fn empty_recycle_bin() -> Result<(), String> {
+    Err(ONLY_WINDOWS.into())
+}
+
+pub fn distro_folders() -> Vec<(String, PathBuf)> {
+    Vec::new()
 }
 
 pub fn has_distros() -> bool {
@@ -45,6 +67,10 @@ pub fn open_folder(_: &str) -> Result<Child, String> {
 
 pub fn drive_space(_: &str) -> Option<(String, u64)> {
     None
+}
+
+pub fn drives() -> Vec<Drive> {
+    Vec::new()
 }
 
 pub fn catalog_url() -> Option<String> {

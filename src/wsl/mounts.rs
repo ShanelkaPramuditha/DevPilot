@@ -207,8 +207,10 @@ pub fn parse(output: &str) -> Vec<Mount> {
     paths.dedup();
 
     let by_wsl = |source: &str, path: &str| {
-        let places = [format!("/mnt/{}", &source[..1]), format!("{root}/{}", &source[..1])];
-        source.len() == 3 && places.iter().any(|place| place.eq_ignore_ascii_case(path))
+        let Some(drive) = source.strip_suffix(":\\") else {
+            return false;
+        };
+        [format!("/mnt/{drive}"), format!("{root}/{drive}")].iter().any(|place| place.eq_ignore_ascii_case(path))
     };
     let mount = |path: &String| {
         let (now, saved) = (mounted.get(path), persistent.get(path));

@@ -3,4 +3,5 @@
 pub mod format;
 pub mod fuzzy;
 pub mod ini;
+pub mod treemap;
 pub mod version;

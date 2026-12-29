@@ -174,14 +174,16 @@ impl App {
     fn remote_options(&mut self, ui: &mut Ui) {
         let mut distro = self.remote.distro.clone();
         ui.horizontal_wrapped(|ui| {
-            ui.label("Distribution");
+            let label = ui.label("Distribution");
             ui.add_enabled_ui(!self.remote.console.is_running(), |ui| {
                 let shown = distro.clone().unwrap_or_default();
-                egui::ComboBox::from_id_salt("remote distro").width(180.0).selected_text(shown).show_ui(ui, |ui| {
+                let choice = egui::ComboBox::from_id_salt("remote distro").width(180.0).selected_text(shown);
+                let choice = choice.show_ui(ui, |ui| {
                     for choice in self.own_distros() {
                         ui.selectable_value(&mut distro, Some(choice.name.clone()), &choice.name);
                     }
                 });
+                choice.response.labelled_by(label.id);
             });
         });
         if distro != self.remote.distro {

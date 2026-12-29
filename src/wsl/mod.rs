@@ -7,6 +7,7 @@ pub mod mounts;
 pub mod names;
 mod process;
 pub mod settings;
+pub mod storage;
 pub mod usage;
 pub mod version;
 
@@ -18,7 +19,7 @@ use std::time::Duration;
 pub use crate::process::{Output, decode};
 pub use process::{SystemRunner, program};
 
-use crate::platform;
+use crate::platform::{self, Storage};
 
 /// What wsl.exe wrote, or its own words when it failed.
 fn check(output: Output) -> Result<String, String> {
@@ -58,6 +59,11 @@ pub trait Runner: Send + Sync {
     fn has_distros(&self) -> bool {
         platform::has_distros()
     }
+
+    /// Where a distribution is stored.
+    fn storage(&self, distro: &str) -> Storage {
+        platform::storage(distro)
+    }
 }
 
 /// A distribution registered with WSL.
@@ -70,11 +76,16 @@ pub struct Distro {
     pub is_default: bool,
     /// Folder that holds its files.
     pub location: Option<String>,
-    /// Size of its virtual disk file.
+    /// What its virtual disk file takes on the drive.
     pub disk_bytes: Option<u64>,
     /// Its virtual disk file; none for WSL 1.
     pub disk_file: Option<PathBuf>,
+    /// Whether the disk file gives freed space back to Windows by itself.
+    pub sparse: bool,
 }
+
+/// How long a script may take that only looks something up.
+const SHORT: Duration = Duration::from_secs(60);
 
 /// The commands DevPilot gives to wsl.exe. They block, so call them from a worker thread.
 pub struct Wsl {
@@ -121,11 +132,12 @@ impl Wsl {
                     Some(names) => names.lines().any(|name| name.trim().eq_ignore_ascii_case(&distro.name)),
                     None => state == "Running",
                 };
-                let storage = platform::storage(&distro.name);
+                let storage = self.runner.storage(&distro.name);
                 Distro {
                     location: storage.location,
                     disk_bytes: storage.disk_bytes,
                     disk_file: storage.disk_file,
+                    sparse: storage.sparse,
                     ..distro
                 }
             })
@@ -177,6 +189,25 @@ impl Wsl {
         Err(format!("{distro} did not start within 15 seconds."))
     }
 
+    /// Does something that stops one distribution, or all of them without `stops`. Those in `keep` that ran
+    /// before are started again afterwards, also when it failed.
+    pub fn keeping<T, E: From<String>>(
+        &self,
+        stops: Option<&str>,
+        keep: &[String],
+        task: impl FnOnce(&Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let is_stopped = |d: &Distro| d.running && stops.is_none_or(|name| name == d.name) && keep.contains(&d.name);
+        // Without a list the task is still worth trying: an update of WSL can be what repairs it.
+        let installed = if keep.is_empty() { Vec::new() } else { self.list().unwrap_or_default() };
+        let ran: Vec<Distro> = installed.into_iter().filter(is_stopped).collect();
+        let result = task(self);
+        let started = ran.iter().map(|d| self.start(&d.name)).collect::<Result<Vec<_>, _>>();
+        let value = result?;
+        started.map_err(|error| E::from(format!("It is done, but then: {error}")))?;
+        Ok(value)
+    }
+
     pub fn restart(&self, distro: &str) -> Result<(), String> {
         self.stop(distro)?;
         self.start(distro)
@@ -187,18 +218,29 @@ impl Wsl {
     pub fn script(&self, distro: &str, script: &str, args: &[&str]) -> Result<String, String> {
         let mut all = vec!["--distribution", distro, "--user", "root", "--exec", "sh", "-s", "--"];
         all.extend(args);
-        self.shell(&all, script)
+        self.shell(&all, script, SHORT)
+    }
+
+    /// Runs a shell script that has to read or delete many files, as root or as the user.
+    pub fn long_script(&self, distro: &str, as_root: bool, script: &str, args: &[&str]) -> Result<String, String> {
+        let mut all = vec!["--distribution", distro];
+        if as_root {
+            all.extend(["--user", "root"]);
+        }
+        all.extend(["--exec", "sh", "-s", "--"]);
+        all.extend(args);
+        self.shell(&all, script, Duration::from_secs(30 * 60))
     }
 
     /// Runs a shell script as the user the distribution logs in as.
     pub fn user_script(&self, distro: &str, script: &str) -> Result<String, String> {
-        self.shell(&["--distribution", distro, "--exec", "sh", "-s"], script)
+        self.shell(&["--distribution", distro, "--exec", "sh", "-s"], script, SHORT)
     }
 
-    fn shell(&self, args: &[&str], script: &str) -> Result<String, String> {
+    fn shell(&self, args: &[&str], script: &str, timeout: Duration) -> Result<String, String> {
         // Linux shells need LF line endings.
         let script = script.replace("\r\n", "\n");
-        check(self.runner.run(args, Some(&script), Some(Duration::from_secs(60)))?)
+        check(self.runner.run(args, Some(&script), Some(timeout))?)
     }
 
     /// Runs a shell script as root and hands over its output line by line. It can take long, so

@@ -13,11 +13,15 @@ use crate::process::CANCELLED;
 /// How long a server may stay silent before a download is given up.
 const STALL: Duration = Duration::from_secs(60);
 
-fn agent(total: Option<Duration>) -> ureq::Agent {
+fn agent(url: &str, total: Option<Duration>) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder();
     #[cfg(windows)]
     let tls = tls.provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier);
-    ureq::Agent::config_builder()
+    // Names without a dot are on the own network, where the proxy of Windows is not used by default.
+    let is_local = url.parse::<ureq::http::Uri>().is_ok_and(|url| url.host().is_some_and(|host| !host.contains('.')));
+    let config = ureq::Agent::config_builder();
+    let config = if is_local { config.proxy(None) } else { config };
+    config
         .timeout_global(total)
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(STALL))
@@ -30,13 +34,13 @@ fn agent(total: Option<Duration>) -> ureq::Agent {
 
 /// Downloads a text file.
 pub fn text(url: &str) -> Result<String, String> {
-    let mut response = agent(Some(Duration::from_secs(20))).get(url).call().map_err(|error| error.to_string())?;
+    let mut response = agent(url, Some(Duration::from_secs(20))).get(url).call().map_err(|error| error.to_string())?;
     response.body_mut().read_to_string().map_err(|error| error.to_string())
 }
 
 /// The size of a download, without downloading it.
 pub fn size(url: &str) -> Option<u64> {
-    let agent = agent(Some(Duration::from_secs(20)));
+    let agent = agent(url, Some(Duration::from_secs(20)));
     let header = |response: &ureq::http::Response<ureq::Body>, name| {
         response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string)
     };
@@ -52,7 +56,7 @@ pub fn size(url: &str) -> Option<u64> {
 
 /// Downloads a file of any size. `on_progress` gets the bytes so far.
 pub fn file(url: &str, to: &Path, on_progress: impl FnMut(u64), cancel: &AtomicBool) -> Result<(), String> {
-    let response = agent(None).get(url).call().map_err(|error| error.to_string())?;
+    let response = agent(url, None).get(url).call().map_err(|error| error.to_string())?;
     let file = File::create(to).map_err(|error| error.to_string())?;
     copy(response.into_body().into_reader(), file, STALL, on_progress, cancel)
 }

@@ -1,5 +1,7 @@
 //! Runs PowerShell scripts, for the parts of Windows that have no simpler way in.
 
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -30,7 +32,9 @@ pub fn run_powershell(script: &str) -> Result<String, String> {
 /// Runs a script as administrator, after Windows asked the user, and waits for it.
 pub fn run_powershell_elevated(script: &str) -> Result<(), String> {
     // An elevated program has no pipe to this one, so it leaves its error in a file.
-    let log = std::env::temp_dir().join(format!("devpilot-{}.log", std::process::id()));
+    // Its name cannot be guessed, so nothing can wait there for the administrator to write to it.
+    let name = format!("devpilot-{:016x}.log", RandomState::new().build_hasher().finish());
+    let log = std::env::temp_dir().join(name);
     let result = run_elevated(&program(), &arguments(&with_log(script, &log.to_string_lossy())).join(" "), false);
     let message = std::fs::read(&log).map(|bytes| process::decode(&bytes)).unwrap_or_default();
     let _ = std::fs::remove_file(&log);
