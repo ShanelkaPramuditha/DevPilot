@@ -23,6 +23,7 @@ impl App {
     /// Starts what runs besides the window: the notification area icon, the distributions that are
     /// kept running and the update checks. `window` is how to appear.
     pub fn start(&mut self, ctx: &egui::Context, window: StartupWindow) {
+        self.unseen = window != StartupWindow::Open;
         let (sender, repaint) = (self.sender.clone(), ctx.clone());
         self.tray = Tray::start(self.wsl.clone(), move |event| {
             let _ = sender.send(Message::Tray(event));
@@ -72,7 +73,8 @@ impl App {
         let window = ctx.input(|input| input.viewport().clone());
         // Only at the moment it is minimized: a window that is being opened again still says that it is.
         let minimized = window.minimized == Some(true);
-        let just_minimized = minimized && !std::mem::replace(&mut self.minimized, minimized);
+        let just_minimized = minimized && !self.minimized;
+        self.minimized = minimized;
         if self.tray.is_some() && self.settings.minimize_to_tray && just_minimized && !self.hidden {
             self.hide(ctx);
         }
@@ -98,6 +100,11 @@ impl App {
 
         if self.hidden || minimized {
             return;
+        }
+        // The keyboard tells that it was opened; it starts without it.
+        if self.unseen && window.focused == Some(true) {
+            self.unseen = false;
+            self.open_page(ctx, self.page);
         }
         if let Some(maximized) = window.maximized {
             self.settings.maximized = maximized;

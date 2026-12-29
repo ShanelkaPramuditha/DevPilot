@@ -736,6 +736,8 @@ fn cleaning_up_asks_first_and_then_shrinks() {
     let cleaned = calls.iter().position(|call| call.ends_with("clean npm")).unwrap();
     assert!(cleaned < calls.iter().position(|call| call == "--terminate Ubuntu").unwrap());
     assert!(!calls.iter().any(|call| call.contains("clean docker")));
+    drop(calls);
+    wait_for(&mut harness, "Nothing was freed in Ubuntu. The disk file of Ubuntu is already as small as it can be.");
 }
 
 /// The explorer with the result of a scanned folder: videos/film.mp4 has 4 MB, backup.zip 2 MB.
@@ -816,4 +818,51 @@ fn windows_can_be_cleaned_up_when_wsl_does_not_answer() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
     harness.run_steps(5);
     assert!(harness.query_by_label("Clean up Windows").is_some());
+}
+
+#[test]
+fn a_page_that_starts_a_distribution_waits_until_the_window_is_seen() {
+    let settings = std::env::temp_dir().join(format!("devpilot-unseen-{}.json", std::process::id()));
+    Preferences { start_page: Some("Remote Access".into()), ..Default::default() }.save(Some(&settings)).unwrap();
+    let (wsl, calls) = wsl(|args, stdin| match args {
+        ["--list", ..] => ok(LIST),
+        _ if stdin.contains("pgrep -x sshd") => ok("pm|apt-get\nsystemd|yes\nsshd|no\nsshrunning|no\n"),
+        _ => ok("dev\n"),
+    });
+    let mut app = App::new(wsl, Some(settings.clone()), None);
+    let mut started = false;
+    let mut harness = Harness::builder().build_ui(move |ui| {
+        if !std::mem::replace(&mut started, true) {
+            app.start(ui.ctx(), StartupWindow::Minimized);
+        }
+        app.show(ui);
+    });
+    wait(&mut harness, "the list", |_| called(&calls, "--list --verbose"));
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(10));
+        harness.step();
+    }
+    assert!(!calls.lock().unwrap().iter().any(|call| call.contains("--distribution")), "{:?}", calls.lock().unwrap());
+
+    harness.input_mut().viewports.get_mut(&ViewportId::ROOT).unwrap().focused = Some(true);
+    wait_for(&mut harness, "Not set up");
+    std::fs::remove_file(settings).unwrap();
+}
+
+#[test]
+fn a_distribution_that_is_kept_running_is_started_again_after_a_conversion() {
+    let settings = std::env::temp_dir().join(format!("devpilot-again-{}.json", std::process::id()));
+    Preferences { keep_running: vec!["Ubuntu".into()], ..Default::default() }.save(Some(&settings)).unwrap();
+    let (wsl, calls) = wsl(|_, _| ok(LIST));
+    let mut app = App::new(wsl, Some(settings.clone()), None);
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    wait_for(&mut harness, "Ubuntu, running");
+    choose_more(&mut harness, "Ubuntu", "Convert to WSL 1");
+    wait_for(&mut harness, "Convert Ubuntu to WSL 1?");
+    harness.get_by_label("Convert Ubuntu").click();
+    wait_for(&mut harness, "Ubuntu uses WSL 1");
+    let calls = calls.lock().unwrap();
+    let converted = calls.iter().position(|call| call == "--set-version Ubuntu 1").unwrap();
+    assert!(calls[converted..].iter().any(|call| call.contains("sleep infinity")), "{calls:?}");
+    std::fs::remove_file(settings).unwrap();
 }

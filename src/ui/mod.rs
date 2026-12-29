@@ -225,6 +225,9 @@ pub struct App {
     /// The window is only an icon in the notification area.
     hidden: bool,
     minimized: bool,
+    /// Windows started DevPilot, and the window was not opened since. What a page has to ask a distribution
+    /// waits until then, because that would start it.
+    unseen: bool,
     /// Turns watching for remote sessions on and off.
     keep_awake: Option<Sender<bool>>,
     /// Read from Windows when the Settings page needs them.
@@ -287,6 +290,7 @@ impl App {
             tray: None,
             hidden: false,
             minimized: false,
+            unseen: false,
             keep_awake: None,
             starts_with_windows: None,
             install_kind: None,
@@ -314,9 +318,17 @@ impl App {
             self.load_ssh();
             let start = self.settings.start_page.as_ref().or(self.settings.last_page.as_ref());
             if let Some(page) = Page::ALL.into_iter().find(|page| start.is_some_and(|start| start == page.title())) {
-                self.open_page(ctx, page);
+                if self.unseen {
+                    (self.page, self.page_chosen) = (page, true);
+                } else {
+                    self.open_page(ctx, page);
+                }
             }
-            self.refresh(ctx);
+            if self.unseen {
+                self.list(ctx);
+            } else {
+                self.refresh(ctx);
+            }
         }
 
         self.follow_window(ctx);
@@ -470,7 +482,7 @@ impl App {
         if !self.page_chosen && nothing_installed {
             self.open_page(ctx, Page::Available);
         }
-        if self.page == Page::Remote && self.remote.needs_loading() {
+        if self.page == Page::Remote && self.remote.needs_loading() && !self.unseen {
             self.load_remote(ctx);
         }
     }
