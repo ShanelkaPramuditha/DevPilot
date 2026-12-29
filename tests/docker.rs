@@ -2,7 +2,8 @@
 
 mod support;
 
-use devpilot::docker::{Docker, State};
+use devpilot::core::progress::Progress;
+use devpilot::docker::{Docker, State, Thing};
 use devpilot::wsl::Wsl;
 use support::{failed, ok, wsl};
 
@@ -72,7 +73,8 @@ fn sizes_are_read_with_the_largest_first() {
     assert_eq!(sizes.total(), 3_786_000_000 + 5_000_000 + 12_500);
 
     let images: Vec<_> = sizes.images.iter().map(|i| (i.name.as_str(), i.size, i.containers)).collect();
-    assert_eq!(images, [("demo/app:1.0", Some(1_200_000_000), 2), ("(no name)", Some(3_790_000), 0)]);
+    assert_eq!(images, [("demo/app:1.0", Some(1_200_000_000), Some(2)), ("(no name) 11", Some(3_790_000), Some(0))]);
+    assert_eq!(sizes.images[1].id, "sha256:11");
     let volumes: Vec<_> = sizes.volumes.iter().map(|v| (v.name.as_str(), v.size)).collect();
     assert_eq!(volumes, [("pgdata", Some(5_000_000)), ("old", Some(0)), ("remote", None)]);
 }
@@ -113,4 +115,97 @@ fn logs_are_plain_lines() {
             },
         );
     assert!(gone.0.docker_logs("Ubuntu", "nope").unwrap_err().contains("No such container"));
+}
+
+#[test]
+fn only_what_nothing_uses_can_be_removed() {
+    let container = |name: &str, status: &str, network: &str| {
+        format!("{{\"ID\":\"{name}\",\"Names\":\"{name}\",\"Status\":\"{status}\",\"Networks\":\"{network}\"}}\n")
+    };
+    let network = |name: &str, scope: &str| {
+        format!("{{\"ID\":\"{name}\",\"Name\":\"{name}\",\"Driver\":\"bridge\",\"Scope\":\"{scope}\"}}\n")
+    };
+    let answer = [
+        "--- info ---\n29|4|1|x\n--- containers ---\n".into(),
+        container("runs", "Up 5 minutes", "front,back"),
+        container("paused", "Up 5 minutes (Paused)", "bridge"),
+        container("restarts", "Restarting (1) 5 seconds ago", "bridge"),
+        container("ended", "Exited (0) 2 days ago", "stopped_net"),
+        container("new", "Created", "bridge"),
+        "--- networks ---\n".into(),
+        ["bridge", "host", "none", "back", "stopped_net", "old_net"].map(|name| network(name, "local")).concat(),
+        network("cluster", "swarm"),
+    ]
+    .concat();
+    let docker = ready(answer.leak());
+    // Not "-0%".
+    assert!(docker.cpu_percent().is_sign_positive());
+    let ended: Vec<_> = docker.containers.iter().filter(|c| c.has_ended()).map(|c| c.name.as_str()).collect();
+    assert_eq!(ended, ["ended", "new"]);
+    let unused: Vec<_> = docker.networks.iter().filter(|n| docker.is_unused(n)).map(|n| n.name.as_str()).collect();
+    assert_eq!(unused, ["old_net"]);
+}
+
+#[test]
+fn chosen_things_are_removed_one_by_one() {
+    let (wsl, calls) = wsl(|args, _| match args[0] {
+        "--list" => ok(LIST),
+        _ => ok("now old\nremoved old\nnow used\nfailed used Error response from daemon: volume is in use - [f482]\n"),
+    });
+    let names = ["old".to_string(), "used".to_string()];
+    let removed = wsl.docker_remove("Ubuntu", Thing::Volume, &names, &Progress::default()).unwrap();
+    assert_eq!(removed.gone, ["old"]);
+    let why = "Error response from daemon: volume is in use - [f482]";
+    assert_eq!(removed.problems, [("used".to_string(), why.to_string())]);
+    assert!(calls.lock().unwrap().iter().any(|call| call.ends_with("sh -s -- volume old used")));
+
+    assert!(wsl.docker_remove("Debian", Thing::Volume, &names, &Progress::default()).is_err());
+}
+
+/// The script runs for real, with a program in place of Docker.
+#[cfg(unix)]
+#[test]
+fn nothing_is_removed_by_force() {
+    let folder = std::env::temp_dir().join(format!("devpilot-docker-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = r#"#!/bin/sh
+case "$*" in
+ps*=busy) echo f482; exit ;;
+ps*) exit ;;
+"image inspect"*two) echo 'app:1 app:2 '; exit ;;
+"image inspect"*) echo; exit ;;
+esac
+echo "$*" >>"$0.log"
+if [ "$3" = used ]; then printf 'in use\nby web\n' >&2; exit 1; fi
+"#;
+    std::fs::write(folder.join("docker"), program).unwrap();
+    std::fs::set_permissions(folder.join("docker"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = folder.display().to_string();
+    let (wsl, _) = wsl(move |args, stdin| {
+        if args[0] == "--list" {
+            return ok(LIST);
+        }
+        let start = args.iter().position(|arg| *arg == "-s").unwrap();
+        let script = format!("PATH={path}:$PATH\n{stdin}");
+        devpilot::process::run("sh".as_ref(), &args[start..], Some(&script), None).unwrap()
+    });
+    let names = ["used".to_string(), "old".to_string()];
+    let removed = wsl.docker_remove("Ubuntu", Thing::Volume, &names, &Progress::default()).unwrap();
+    assert_eq!(
+        (removed.gone, removed.problems),
+        (vec!["old".to_string()], vec![("used".to_string(), "in use by web".to_string())])
+    );
+    // An image goes with all its names, but keeps them while a container has it.
+    let images = ["busy".to_string(), "two".to_string(), "nameless".to_string()];
+    let removed = wsl.docker_remove("Ubuntu", Thing::Image, &images, &Progress::default()).unwrap();
+    assert_eq!(removed.gone, ["two", "nameless"]);
+    let why = "A container uses it, or an image made from it.";
+    assert_eq!(removed.problems, [("busy".to_string(), why.to_string())]);
+    wsl.docker_remove("Ubuntu", Thing::BuildCache, &[], &Progress::default()).unwrap();
+    let log = std::fs::read_to_string(folder.join("docker.log")).unwrap();
+    assert_eq!(
+        log,
+        "volume rm used\nvolume rm old\nimage rm app:1 app:2\nimage rm nameless\nbuilder prune --all --force\n"
+    );
+    std::fs::remove_dir_all(folder).unwrap();
 }

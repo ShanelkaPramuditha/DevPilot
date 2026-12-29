@@ -190,7 +190,7 @@ impl App {
     }
 }
 
-fn warning(ui: &mut Ui, text: &str) {
+pub(super) fn warning(ui: &mut Ui, text: &str) {
     ui.horizontal_top(|ui| {
         let color = theme::palette(ui).warning;
         ui.label(RichText::new(icons::WARNING).font(theme::icon(16.0)).color(color));
