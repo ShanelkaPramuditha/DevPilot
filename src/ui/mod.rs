@@ -825,6 +825,9 @@ impl App {
         self.update_banner(ui);
         ui.horizontal(|ui| {
             ui.heading(self.page.title());
+            if self.page == Page::Docker {
+                self.choose_docker_distro(ui);
+            }
             widgets::right_aligned(ui, |ui| {
                 if widgets::icon_button(ui, icons::REFRESH, "", "Refresh", true).clicked() {
                     self.refresh_all(&ui.ctx().clone());
@@ -833,9 +836,15 @@ impl App {
                 if search.on_hover_text("Ctrl+K").clicked() {
                     self.palette = Some(CommandPalette::default());
                 }
+                if self.page == Page::Docker {
+                    self.choose_docker_interval(ui);
+                }
             });
         });
-        ui.add(Label::new(RichText::new(self.page.subtitle()).color(theme::palette(ui).secondary)));
+        // The Docker page has its choices beside the title, and says enough by itself.
+        if self.page != Page::Docker {
+            ui.add(Label::new(RichText::new(self.page.subtitle()).color(theme::palette(ui).secondary)));
+        }
         ui.add_space(12.0);
 
         match self.page {

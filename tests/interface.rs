@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use devpilot::platform::Storage;
 use devpilot::preferences::{Preferences, StartupWindow};
 use devpilot::ui::App;
-use eframe::egui::accesskit::Role::{Button, CheckBox, MultilineTextInput, TextInput};
+use eframe::egui::accesskit::Role::{Button, CheckBox, MultilineTextInput, Tab, TextInput};
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Key, Modifiers, Vec2, ViewportEvent, ViewportId, vec2};
 use egui_kittest::Harness;
@@ -1088,7 +1088,11 @@ fn containers_volumes_and_logs_of_docker_are_shown() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
     wait_for(&mut harness, "web, Up 5 minutes");
     wait_for(&mut harness, "job, Exited (3) 2 hours ago");
+    assert!(harness.query_by_label_contains("pgdata").is_none());
+    harness.get_by_role_and_label(Tab, "Volumes").click();
     wait_for(&mut harness, "pgdata, 4.7 GB, web");
+    harness.get_by_role_and_label(Tab, "Containers").click();
+    harness.run_steps(3);
 
     harness.get_by_role_and_label(Button, "Logs of web").click();
     wait_for(&mut harness, "id f482b7ac");
@@ -1128,11 +1132,13 @@ fn unused_volumes_are_only_removed_when_chosen() {
     });
     wait_for(&mut harness, "Ubuntu, running");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "web, Up 5 minutes");
+    harness.get_by_role_and_label(Tab, "Volumes").click();
     wait_for(&mut harness, "olddata, 1.9 GB, No container");
     assert!(harness.query_by_label("Remove pgdata").is_none());
 
     // Volumes hold data, so none of them is chosen beforehand.
-    harness.get_by_label("Remove Unused Volumes...").click();
+    harness.get_by_label("Remove Unused...").click();
     wait_for(&mut harness, "Remove unused volumes from Ubuntu");
     assert!(harness.get_by_label("Remove").accesskit_node().is_disabled());
     harness.get_by_role_and_label(CheckBox, "olddata").click();
@@ -1157,8 +1163,10 @@ fn long_names_leave_the_buttons_in_the_window() {
     });
     wait_for(&mut harness, "Ubuntu, running");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "web, Up 5 minutes");
+    harness.get_by_role_and_label(Tab, "Volumes").click();
     wait_for(&mut harness, "pgdata, 4.7 GB, web");
-    harness.get_by_label("Remove Unused Volumes...").click();
+    harness.get_by_label("Remove Unused...").click();
     wait_for(&mut harness, "Remove unused volumes from Ubuntu");
     harness.run_steps(5);
     let row = harness.get_by_role_and_label(CheckBox, &name).rect();
@@ -1235,7 +1243,7 @@ fn docker_is_not_asked_while_a_distribution_is_being_stopped() {
     });
     wait_for(&mut harness, "Ubuntu, running");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
-    wait_for(&mut harness, "pgdata, 4.7 GB, web");
+    wait_for(&mut harness, "web, Up 5 minutes");
 
     harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
     harness.run_steps(3);
@@ -1276,6 +1284,8 @@ fn docker_page() -> (Harness<'static>, Calls) {
     });
     wait_for(&mut harness, "Ubuntu, running");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "web, Up 5 minutes");
+    harness.get_by_role_and_label(Tab, "Volumes").click();
     wait_for(&mut harness, "scratch, 954 MB, No container");
     (harness, calls)
 }
@@ -1286,10 +1296,11 @@ fn several_things_are_chosen_in_the_table_and_removed_together() {
     assert!(harness.query_by_label("Choose pgdata").is_none());
     harness.get_by_label("Choose scratch").click();
     harness.run_steps(2);
-    harness.get_by_label("Remove 1 Chosen Volume...");
+    assert!(harness.query_by_label("1 volume chosen").is_some());
+    assert!(harness.query_by_label("Frees 954 MB").is_some());
     harness.get_by_label("Choose olddata").click();
     harness.run_steps(2);
-    harness.get_by_label("Remove 2 Chosen Volumes...").click();
+    harness.get_by_label("Remove 2 Volumes...").click();
     wait_for(&mut harness, "2 of 2 chosen");
     harness.run_steps(5);
     harness.get_by_label("Remove").click();
@@ -1308,10 +1319,9 @@ fn the_docker_page_is_filtered_by_words_and_use() {
     harness.run_steps(3);
     assert!(harness.query_by_label("olddata, 1.9 GB, No container").is_some());
     assert!(harness.query_by_label("scratch, 954 MB, No container").is_none());
-    assert!(harness.query_by_label("web, Up 5 minutes").is_none());
     // What cannot be seen is not removed either.
-    assert!(harness.query_by_label("Remove 1 Chosen Volume...").is_none());
-    harness.get_by_label("Remove Unused Volumes...").click();
+    assert!(harness.query_by_label("Remove 1 Volume...").is_none());
+    harness.get_by_label("Remove Unused...").click();
     wait_for(&mut harness, "0 of 1 chosen");
     harness.run_steps(5);
     harness.get_by_label("Cancel").click();
@@ -1319,13 +1329,14 @@ fn the_docker_page_is_filtered_by_words_and_use() {
 
     harness.get_by_label("Clear the filter").click();
     harness.run_steps(3);
-    harness.get_by_label("Show").click();
-    harness.run_steps(5);
-    harness.get_by_label("Only in use").click();
-    harness.run_steps(5);
+    harness.get_by_label("In use").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("pgdata, 4.7 GB, web").is_some());
+    assert!(harness.query_by_label("olddata, 1.9 GB, No container").is_none());
+    harness.get_by_role_and_label(Tab, "Containers").click();
+    harness.run_steps(3);
     assert!(harness.query_by_label("web, Up 5 minutes").is_some());
     assert!(harness.query_by_label("job, Exited (3) 2 hours ago").is_none());
-    assert!(harness.query_by_label("olddata, 1.9 GB, No container").is_none());
 }
 
 #[test]
@@ -1358,4 +1369,31 @@ fn an_unused_volume_is_removed_from_its_details() {
     harness.run_steps(5);
     harness.get_by_label("Remove").click();
     wait(&mut harness, "the command", |_| count(&calls) == 2);
+}
+
+#[test]
+fn containers_are_shown_by_project() {
+    let stopped = |name: &str, code: u32, labels: &str| {
+        format!(
+            r#"{{"ID":"{name}","Image":"postgres:17","Mounts":"","Names":"{name}","Networks":"","Ports":"","Status":"Exited ({code}) 4 days ago","Labels":"{labels}"}}"#
+        )
+    };
+    let of = |service: &str| format!("com.docker.compose.project=shop,com.docker.compose.service={service}");
+    let containers =
+        [stopped("shop-db-1", 0, &of("db")), stopped("shop-web-1", 255, &of("web")), stopped("job", 143, "")];
+    let docker = format!("--- info ---\n29.0.0|4|1000|Ubuntu\n--- containers ---\n{}\n", containers.join("\n"));
+    let (mut harness, _) = app(move |args, stdin| match args {
+        _ if stdin.contains("docker stats") => ok(&docker),
+        _ => docker_answer(args, stdin),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "shop-db-1, Exited (0) 4 days ago");
+    for text in ["shop", "2 containers, all stopped", "db", "web", "Without a project", "Ended with code 255"] {
+        assert!(harness.query_by_label(text).is_some(), "{text}");
+    }
+    // One was asked to stop, the other had nothing left to do.
+    assert_eq!(harness.query_all_by_label("Stopped 4 days ago").count(), 2);
+    // Nothing runs, so there is nothing to say about that.
+    assert!(harness.query_by_label("Ports").is_none());
 }

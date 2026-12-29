@@ -59,7 +59,7 @@ fn containers_have_their_live_figures() {
     // 150% of one core is a part of all four.
     assert_eq!(docker.cpu_percent(), 150.01 / 4.0);
     assert_eq!(docker.memory_used(), 628 * 1024);
-    assert_eq!(docker.users_of("pgdata"), ["web"]);
+    assert_eq!(docker.users_of_volume("pgdata")[0].name, "web");
 }
 
 #[test]
@@ -270,4 +270,49 @@ fn images_volumes_and_networks_say_which_containers_use_them() {
     assert_eq!(fact(&facts, "Addresses"), "172.18.0.0/16, gateway 172.18.0.1");
     assert_eq!(fact(&facts, "Internet"), "No, it is internal");
     assert_eq!(users, shop("172.18.0.2, service db of project shop"));
+}
+
+#[test]
+fn containers_belong_to_their_compose_project() {
+    let container = |name: &str, image: &str, networks: &str, labels: &str| {
+        format!(
+            r#"{{"ID":"{name}","Image":"{image}","Mounts":"","Names":"{name}","Networks":"{networks}","Ports":"","Status":"Exited (0) 4 days ago","Labels":"{labels}"}}"#
+        )
+    };
+    let labels = |service: &str| {
+        // The value of the first one has a comma, too.
+        format!(
+            "com.docker.compose.project.config_files=/a.yml,/b.yml,com.docker.compose.project=shop,com.docker.compose.service={service}"
+        )
+    };
+    let output = [
+        "--- info ---\n29.0.0|4|1000|Ubuntu\n--- containers ---".to_string(),
+        container("shop-db-1", "postgres", "shop_default", &labels("db")),
+        container("shop-web-2", "sha256:85a4", "shop_default,bridge", &labels("web")),
+        container("own-name", "registry:5000/app", "shop_default", &labels("app")),
+        container("db", "postgres:17", "none", ""),
+        "--- networks ---".to_string(),
+    ]
+    .join("\n");
+    let Ok(State::Ready(docker)) = docker(output.leak()).docker("Ubuntu") else { panic!() };
+    let names: Vec<_> = docker.containers.iter().map(|c| format!("{}: {}", c.project, docker.short_name(c))).collect();
+    // Two of them would be "db", so both keep their whole name.
+    assert_eq!(names, [": db", "shop: own-name", "shop: shop-db-1", "shop: web-2"]);
+
+    let image = |id: &str, name: &str| {
+        let image = devpilot::docker::Image {
+            id: id.into(),
+            name: name.into(),
+            size: None,
+            containers: Some(1),
+            created: String::new(),
+        };
+        docker.users_of_image(&image).iter().map(|c| c.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(image("sha256:11", "postgres:latest"), ["shop-db-1"]);
+    assert_eq!(image("sha256:12", "postgres:17"), ["db"]);
+    assert_eq!(image("sha256:13", "registry:5000/app:latest"), ["own-name"]);
+    assert_eq!(image("sha256:85a4ff", "demo:1"), ["shop-web-2"]);
+    let users: Vec<_> = docker.users_of_network("bridge").iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(users, ["shop-web-2"]);
 }

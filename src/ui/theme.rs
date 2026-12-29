@@ -28,6 +28,9 @@ pub struct Palette {
     pub critical: Color32,
     pub memory: Color32,
     pub success: Color32,
+    /// Beside the accent colour in a bar of several parts.
+    pub part_light: Color32,
+    pub part_dim: Color32,
 }
 
 const LIGHT: Palette = Palette {
@@ -48,6 +51,8 @@ const LIGHT: Palette = Palette {
     critical: rgb(0xB4132B),
     memory: rgb(0xC2410C),
     success: rgb(0x0B7443),
+    part_light: rgb(0xA9B0F5),
+    part_dim: rgb(0x5D6780),
 };
 
 const DARK: Palette = Palette {
@@ -68,6 +73,8 @@ const DARK: Palette = Palette {
     critical: rgb(0xFF8F93),
     memory: rgb(0xF58A5B),
     success: rgb(0x5ED69A),
+    part_light: rgb(0xC9CDFF),
+    part_dim: rgb(0x5F6B94),
 };
 
 const fn rgb(hex: u32) -> Color32 {
