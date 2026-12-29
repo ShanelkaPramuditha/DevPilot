@@ -4,7 +4,7 @@ use eframe::egui::{Key, Modifiers, Popup, ScrollArea, Ui};
 
 use super::actions::Action;
 use super::widgets::{Badge, Item};
-use super::{App, Installed, Page, icons, theme, widgets};
+use super::{App, Installed, Page, icons, theme, turn_off, widgets};
 use crate::core::format;
 use crate::wsl::Distro;
 
@@ -77,11 +77,15 @@ impl App {
             },
         );
 
+        let managed = self.manages_startup();
+        self.startup_option(ui, managed);
+
         let mut select = None;
+        let mut startup = None;
         let scroll = std::mem::take(&mut self.scroll_to_selected);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for distro in self.distros() {
-                let row = self.distro_item(ui, distro, &mut request);
+                let row = self.distro_item(ui, distro, &mut request, managed.then_some(&mut startup));
                 if scroll && self.selected.as_ref() == Some(&distro.name) {
                     row.scroll_to_me(None);
                 }
@@ -95,6 +99,9 @@ impl App {
             }
         });
 
+        if let Some((name, on)) = startup {
+            self.keep_running(&ui.ctx().clone(), name, on);
+        }
         if add {
             self.open_page(&ui.ctx().clone(), Page::Available);
             return;
@@ -119,7 +126,39 @@ impl App {
         }
     }
 
-    fn distro_item(&self, ui: &mut Ui, distro: &Distro, request: &mut Option<Action>) -> eframe::egui::Response {
+    /// Only DevPilot itself can start or turn off a distribution then, so it has to start with Windows.
+    fn manages_startup(&mut self) -> bool {
+        self.settings.turn_wsl_off && self.starts_with_windows()
+    }
+
+    fn startup_option(&mut self, ui: &mut Ui, mut on: bool) {
+        let hint = if on {
+            "Off: turned off two minutes after you sign in, when another program started it. You get a minute to \
+             keep it on."
+        } else {
+            "DevPilot then starts with Windows, and turns off the ones you do not want."
+        };
+        let mut changed = false;
+        widgets::card(ui, |ui| {
+            changed = widgets::switch(ui, &mut on, "Choose which distributions run after I sign in", hint);
+        });
+        if changed {
+            self.settings.turn_wsl_off = on;
+            self.save_settings();
+            if on && !self.starts_with_windows() {
+                self.set_starts_with_windows(true);
+            }
+        }
+    }
+
+    /// `startup` takes the change of the switch for after signing in, which is there when it is given.
+    fn distro_item(
+        &self,
+        ui: &mut Ui,
+        distro: &Distro,
+        request: &mut Option<Action>,
+        startup: Option<&mut Option<(String, bool)>>,
+    ) -> eframe::egui::Response {
         let colors = theme::palette(ui);
         let (state, color) = if distro.running { ("Running", colors.success) } else { ("Stopped", colors.muted) };
         let label = format!(
@@ -172,6 +211,14 @@ impl App {
                 };
                 if clicked {
                     *request = Some(action);
+                }
+            }
+            if let Some(startup) = startup.filter(|_| turn_off::is_managed(&distro.name)) {
+                let on = self.settings.keep_running.contains(&distro.name);
+                let hint = if on { "Started when you sign in, and kept running" } else { "Off after you sign in" };
+                let name = format!("Run {} after I sign in", distro.name);
+                if widgets::small_switch(ui, on, "At sign-in", &name, hint) {
+                    *startup = Some((distro.name.clone(), !on));
                 }
             }
         })

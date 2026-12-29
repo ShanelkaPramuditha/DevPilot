@@ -3,7 +3,7 @@
 use eframe::egui::{self, RichText, ScrollArea, ThemePreference, Ui};
 
 use super::widgets::{choose, switch};
-use super::{App, Page, icons, theme, turn_off, widgets};
+use super::{App, Page, icons, theme, widgets};
 use crate::platform::{self, InstallKind};
 use crate::preferences::StartupWindow;
 use crate::updates;
@@ -60,7 +60,7 @@ impl App {
     }
 
     fn startup_options(&mut self, ui: &mut Ui) -> bool {
-        let mut with_windows = *self.starts_with_windows.get_or_insert_with(platform::starts_with_windows);
+        let mut with_windows = self.starts_with_windows();
         let hint = "Useful with remote access: distributions you keep running are started too.";
         if switch(ui, &mut with_windows, "Start DevPilot when I sign in to Windows", hint) {
             self.set_starts_with_windows(with_windows);
@@ -73,13 +73,6 @@ impl App {
         let mut changed = false;
         ui.add_enabled_ui(with_windows, |ui| {
             changed = choose(ui, "When it starts with Windows", &mut self.settings.startup_window, &windows);
-            let text = "Choose which distributions run after I sign in";
-            let hint = "The others are turned off when another program started them, two minutes after you sign in. \
-                        You get a minute to keep them on.";
-            changed |= switch(ui, &mut self.settings.turn_wsl_off, text, hint);
-            if self.settings.turn_wsl_off {
-                self.startup_distros(ui);
-            }
         });
 
         let mut pages = vec![(None, "The page I used last")];
@@ -88,22 +81,11 @@ impl App {
         changed | choose(ui, "Open on page", &mut self.settings.start_page, &pages)
     }
 
-    /// Remote Access has the same option for one distribution.
-    fn startup_distros(&mut self, ui: &mut Ui) {
-        let names: Vec<String> =
-            self.distros().iter().filter(|d| turn_off::is_managed(&d.name)).map(|d| d.name.clone()).collect();
-        ui.indent("startup distributions", |ui| {
-            for name in names {
-                let mut on = self.settings.keep_running.contains(&name);
-                let hint = if on { "On: started when you sign in, and kept running" } else { "Off after you sign in" };
-                if switch(ui, &mut on, &name, hint) {
-                    self.keep_running(ui.ctx(), name, on);
-                }
-            }
-        });
+    pub(super) fn starts_with_windows(&mut self) -> bool {
+        *self.starts_with_windows.get_or_insert_with(platform::starts_with_windows)
     }
 
-    fn set_starts_with_windows(&mut self, on: bool) {
+    pub(super) fn set_starts_with_windows(&mut self, on: bool) {
         if let Err(error) = platform::set_starts_with_windows(on) {
             self.error = Some(format!("The startup setting could not be changed: {error}"));
         }

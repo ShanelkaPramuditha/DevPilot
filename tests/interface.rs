@@ -1030,16 +1030,19 @@ fn each_distribution_can_be_on_or_off_after_signing_in() {
     harness.run_steps(5);
     harness.get_by_label("Keep WSL On").click();
     harness.run_steps(3);
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
-    harness.run_steps(5);
-    // Without DevPilot nothing is started or turned off, so the choices need it to start too.
-    harness.get_by_role_and_label(CheckBox, "Start DevPilot when I sign in to Windows").click();
-    harness.run_steps(5);
+    // It is chosen, but without DevPilot nothing is started or turned off, so it is shown as off.
+    let choose = "Choose which distributions run after I sign in";
+    let debian = "Run Debian after I sign in";
+    assert!(harness.query_by_label(debian).is_none());
+    harness.get_by_role_and_label(CheckBox, choose).click();
+    wait_for(&mut harness, debian);
     assert!(!called(&calls, "--distribution Debian --exec sleep infinity"));
-    harness.get_by_role_and_label(CheckBox, "Debian").click();
+    harness.get_by_label(debian).click();
     wait(&mut harness, "the start", |_| called(&calls, "--distribution Debian --exec sleep infinity"));
-    wait_for(&mut harness, "On: started when you sign in, and kept running");
-    harness.get_by_role_and_label(CheckBox, "Choose which distributions run after I sign in").click();
     harness.run_steps(5);
-    assert!(harness.query_by_role_and_label(CheckBox, "Debian").is_none());
+    assert_eq!(harness.get_by_label(debian).accesskit_node().toggled(), Some(Toggled::True));
+
+    harness.get_by_role_and_label(CheckBox, choose).click();
+    harness.run_steps(5);
+    assert!(harness.query_by_label(debian).is_none());
 }

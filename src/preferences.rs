@@ -221,7 +221,7 @@ impl Preferences {
         std::fs::rename(new, path)
     }
 
-    /// The choices on the Settings page as they were at first. What DevPilot remembered by itself,
+    /// The choices on the Settings page, and to turn WSL off, as they were at first. What DevPilot remembered by itself,
     /// and what other pages save, is kept.
     pub fn reset(&mut self) {
         let old = std::mem::take(self);

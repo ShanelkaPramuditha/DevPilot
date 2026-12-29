@@ -193,7 +193,6 @@ pub fn menu_item(ui: &mut Ui, icon: &str, text: &str, enabled: bool) -> bool {
 /// clicked. Returns true when it changed.
 pub fn switch(ui: &mut Ui, on: &mut bool, title: &str, hint: &str) -> bool {
     const SIZE: egui::Vec2 = vec2(40.0, 22.0);
-    let colors = theme::palette(ui);
     let row = ui.vertical(|ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -213,18 +212,31 @@ pub fn switch(ui: &mut Ui, on: &mut bool, title: &str, hint: &str) -> bool {
         *on = !*on;
         response.mark_changed();
     }
-    let enabled = ui.is_enabled();
-    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, *on, title));
-
     let area = Rect::from_center_size(pos2(rect.right() - SIZE.x / 2.0, rect.center().y), SIZE);
-    let position = ui.ctx().animate_bool(response.id, *on);
-    let (fill, knob) = if *on { (colors.accent_button, Color32::WHITE) } else { (colors.card, colors.muted) };
-    let border = if *on { colors.accent_button } else { colors.muted };
-    ui.painter().rect(area, SIZE.y / 2.0, fill, Stroke::new(1.0, border), StrokeKind::Inside);
-    let center = pos2(egui::lerp(area.left() + 11.0..=area.right() - 11.0, position), area.center().y);
-    ui.painter().circle_filled(center, 7.0, knob);
+    draw_switch(ui, area, *on, title, &response);
     focus_ring(ui, rect.expand(4.0), &response);
     response.changed()
+}
+
+/// A switch in a row of buttons, with a short text before it. `name` is what it is for screen readers.
+pub fn small_switch(ui: &mut Ui, on: bool, text: &str, name: &str, hint: &str) -> bool {
+    let (area, response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    draw_switch(ui, area, on, name, &response);
+    focus_ring(ui, area.expand(3.0), &response);
+    let clicked = response.on_hover_text(hint).clicked();
+    ui.add(Label::new(RichText::new(text).size(13.0).weak()).selectable(false));
+    clicked
+}
+
+fn draw_switch(ui: &Ui, area: Rect, on: bool, name: &str, response: &Response) {
+    let (colors, enabled) = (theme::palette(ui), ui.is_enabled());
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, name));
+    let position = ui.ctx().animate_bool(response.id, on);
+    let (fill, knob) = if on { (colors.accent_button, Color32::WHITE) } else { (colors.card, colors.muted) };
+    let border = if on { colors.accent_button } else { colors.muted };
+    ui.painter().rect(area, area.height() / 2.0, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+    let center = pos2(egui::lerp(area.left() + 11.0..=area.right() - 11.0, position), area.center().y);
+    ui.painter().circle_filled(center, 7.0, knob);
 }
 
 /// A choice from a list, with its title at the left. Returns true when it changed.
