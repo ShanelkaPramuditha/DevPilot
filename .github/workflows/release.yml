@@ -73,7 +73,7 @@ jobs:
 
   build:
     name: Package (${{ matrix.arch }})
-    needs: [version, test]
+    needs: version
     runs-on: windows-latest
     strategy:
       fail-fast: true
@@ -138,11 +138,12 @@ jobs:
           path: |
             artifacts/*-setup.exe
             artifacts/*-portable.zip
+          retention-days: 7
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release
-    needs: [version, build]
+    needs: [version, test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
