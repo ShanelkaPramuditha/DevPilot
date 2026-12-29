@@ -201,17 +201,16 @@ fn windows_caches_are_emptied_and_young_temporary_files_stay() {
     let young = write(&root, "temp/setup/young.tmp", 5000);
     age(&young, 30);
 
-    let found = windows::find(&folders);
-    let sizes: Vec<_> =
-        found.iter().map(|f| (f.kind.id, f.bytes / 1024)).filter(|(id, _)| *id != "recycle-bin").collect();
+    let mut found = windows::find(&folders);
+    found.retain(|found| found.kind.id != "recycle-bin");
+    let sizes: Vec<_> = found.iter().map(|f| (f.kind.id, f.bytes / 1024)).collect();
     let paths = |index: usize| found[index].largest.iter().map(|(path, _)| PathBuf::from(path)).collect::<Vec<_>>();
     assert_eq!((paths(0), paths(1)), (vec![root.join("local/npm-cache/_cacache/a")], vec![module.clone()]));
-    assert_eq!(found[1].folders, [module.parent().unwrap().to_string_lossy()]);
+    assert_eq!(found[1].folders.iter().map(PathBuf::from).collect::<Vec<_>>(), [module.parent().unwrap()]);
     // The young file only looks old: it was unpacked just now with its old date.
     assert!(matches!(sizes[..], [("npm", 3000..3100), ("go-modules", 2000..2100)]), "{sizes:?}");
 
-    let chosen: Vec<Found> = found.into_iter().filter(|found| found.kind.id != "recycle-bin").collect();
-    let cleaned = windows::clean(&folders, &chosen);
+    let cleaned = windows::clean(&folders, &found);
     assert_eq!((cleaned.skipped, cleaned.problems.len()), (0, 0));
     assert!((5000..5200).contains(&(cleaned.freed / 1024)), "{}", cleaned.freed);
     assert!(!npm.exists() && !module.exists() && settings.exists() && young.exists());
