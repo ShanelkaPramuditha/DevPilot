@@ -79,6 +79,9 @@ fn only_the_chosen_caches_are_emptied() {
         size("pip")
     );
     assert_eq!((size("uv"), size("gradle")), (0, 0));
+    let pip_cache = found.iter().find(|f| f.kind.id == "pip").unwrap();
+    assert_eq!(pip_cache.folders, [root.join("home/.cache/pip").to_string_lossy()]);
+    assert_eq!(pip_cache.largest, [(pip.to_string_lossy().into_owned(), 2000 << 10)]);
 
     assert_eq!(run(&root, &["clean", "npm", "go-modules", "uv"]), "");
     assert!(!root.join("home/.npm/_cacache/a").exists() && !module.exists());
@@ -119,6 +122,7 @@ fn docker_desktop_is_not_part_of_a_distribution() {
 #[test]
 fn only_old_closed_logs_and_package_downloads_are_deleted() {
     let root = temporary("system");
+    let listed = |found: &[Found]| found[0].largest.iter().map(|(path, _)| path.clone()).collect::<Vec<_>>();
     let old = ["log/syslog.2.gz", "log/dpkg.log.1", "log/journal/id/system@0a-1.journal"];
     let kept = ["log/syslog", "log/journal/id/system.journal", "log/today.log.1", "cache/dnf/x_lock.pid"];
     for file in old.iter().chain(&kept).map(|file| write(&root, &format!("var/{file}"), 100)) {
@@ -130,6 +134,12 @@ fn only_old_closed_logs_and_package_downloads_are_deleted() {
     let found = linux::parse(&run(&root, &["measure", "logs", "packages"]), system);
     let sizes: Vec<_> = found.iter().map(|found| (found.kind.id, found.bytes / 1024)).collect();
     assert!(matches!(sizes[..], [("logs", 300..320), ("packages", 600..640)]), "{sizes:?}");
+    // The list has what is deleted and nothing that is kept.
+    let mut logs = listed(&found);
+    logs.sort();
+    let mut expected = old.map(|file| root.join("var").join(file).to_string_lossy().into_owned());
+    expected.sort();
+    assert_eq!(logs, expected);
 
     assert_eq!(run(&root, &["clean", "logs", "packages"]), "");
     assert!(!package.exists());
@@ -191,14 +201,16 @@ fn windows_caches_are_emptied_and_young_temporary_files_stay() {
     let young = write(&root, "temp/setup/young.tmp", 5000);
     age(&young, 30);
 
-    let found = windows::find(&folders);
-    let sizes: Vec<_> =
-        found.iter().map(|f| (f.kind.id, f.bytes / 1024)).filter(|(id, _)| *id != "recycle-bin").collect();
+    let mut found = windows::find(&folders);
+    found.retain(|found| found.kind.id != "recycle-bin");
+    let sizes: Vec<_> = found.iter().map(|f| (f.kind.id, f.bytes / 1024)).collect();
+    let paths = |index: usize| found[index].largest.iter().map(|(path, _)| PathBuf::from(path)).collect::<Vec<_>>();
+    assert_eq!((paths(0), paths(1)), (vec![root.join("local/npm-cache/_cacache/a")], vec![module.clone()]));
+    assert_eq!(found[1].folders.iter().map(PathBuf::from).collect::<Vec<_>>(), [module.parent().unwrap()]);
     // The young file only looks old: it was unpacked just now with its old date.
     assert!(matches!(sizes[..], [("npm", 3000..3100), ("go-modules", 2000..2100)]), "{sizes:?}");
 
-    let chosen: Vec<Found> = found.into_iter().filter(|found| found.kind.id != "recycle-bin").collect();
-    let cleaned = windows::clean(&folders, &chosen);
+    let cleaned = windows::clean(&folders, &found);
     assert_eq!((cleaned.skipped, cleaned.problems.len()), (0, 0));
     assert!((5000..5200).contains(&(cleaned.freed / 1024)), "{}", cleaned.freed);
     assert!(!npm.exists() && !module.exists() && settings.exists() && young.exists());
@@ -243,4 +255,44 @@ fn a_folder_that_is_not_for_temporary_files_is_left_alone() {
         assert!(!has_temporary_files(folder), "{folder}");
     }
     assert!(has_temporary_files("/users/me/local/Temp/2") && has_temporary_files("/tmp"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_list_of_images_leaves_out_those_with_a_container() {
+    let root = temporary("images");
+    let docker = "case $1 in
+        info) echo 'Ubuntu 24.04' ;;
+        system) echo 'docker Images|3GB (60%)' ;;
+        ps) echo c1 ;;
+        inspect) echo sha256:aaa ;;
+        image) printf '%s\\n' 'sha256:aaa 2GB|postgres:17' 'sha256:bbb 1GB|my/app:dev' 'sha256:ccc 2GB|<none>:<none>' ;;
+        esac";
+    let [system, _] = linux::kinds();
+    let found = linux::parse(&run_with(&root, docker, &["measure", "docker-images"]), system);
+    assert_eq!(found[0].bytes, 3_000_000_000);
+    assert_eq!(found[0].largest, [("<none>:<none>".into(), 2_000_000_000), ("my/app:dev".into(), 1_000_000_000)]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn the_trash_is_listed_and_emptied() {
+    let root = temporary("trash");
+    let file = write(&root, "home/.local/share/Trash/files/old report.pdf", 3000);
+    write(&root, "home/.local/share/Trash/info/old report.pdf.trashinfo", 1);
+    let [_, user] = linux::kinds();
+    let found = linux::parse(&run(&root, &["measure", "trash"]), user);
+    assert_eq!(found[0].largest[0], (file.to_string_lossy().into_owned(), 3000 << 10));
+    assert_eq!(run(&root, &["clean", "trash"]), "");
+    assert!(!file.exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn everything_explains_what_deleting_it_means() {
+    let [system, user] = linux::kinds();
+    for kind in system.iter().chain(user) {
+        assert!(kind.about.ends_with('.'), "{}", kind.id);
+    }
 }

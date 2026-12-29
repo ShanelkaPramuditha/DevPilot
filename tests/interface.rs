@@ -714,7 +714,8 @@ fn cleaning_up_asks_first_and_then_shrinks() {
         ["--version"] => ok("WSL version: 3.0.1.0\n"),
         ["--list", ..] => ok(LIST),
         _ if args.contains(&"measure") && args.contains(&"root") => ok("docker Images|2GB (100%)\n"),
-        _ if args.contains(&"measure") => ok("found npm 3145728\n"),
+        _ if args.contains(&"measure") => ok("found npm 3145728\nfolder npm /home/me/.npm/_cacache\n\
+                                              item npm 3000000 /home/me/.npm/_cacache/content-v2\n"),
         _ => ok(""),
     });
     wait_for(&mut harness, "Ubuntu, running");
@@ -726,6 +727,25 @@ fn cleaning_up_asks_first_and_then_shrinks() {
     let is_chosen = |h: &Harness, title| h.get_by_role_and_label(CheckBox, title).accesskit_node().toggled();
     assert_eq!(is_chosen(&harness, "npm cache"), Some(Toggled::True));
     assert_eq!(is_chosen(&harness, "Unused Docker images"), Some(Toggled::False));
+
+    // What is risky says so at once, and everything shows what is deleted.
+    assert!(harness.query_by_label_contains("is gone for good").is_some());
+    assert!(harness.query_by_label_contains("/home/me/.npm/_cacache").is_none());
+    harness.run_steps(5);
+    harness.get_by_label("Details of npm cache").click();
+    wait_for(&mut harness, "Everything in /home/me/.npm/_cacache");
+    assert!(harness.query_by_label("content-v2").is_some());
+    // The dialog moves when it grows.
+    harness.run_steps(5);
+    harness.get_by_role_and_label(CheckBox, "Unused Docker images").click();
+    harness.run_steps(3);
+    harness.get_by_label("Clean Up").click();
+    harness.run_steps(5);
+    assert!(harness.query_by_label_contains("Unused Docker images: All images without a container").is_some());
+    harness.get_all_by_label("Cancel").last().unwrap().click();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(CheckBox, "Unused Docker images").click();
+    harness.run_steps(3);
 
     harness.get_by_label("Clean Up and Shrink").click();
     wait_for(&mut harness, "Delete 3.0 GB from Ubuntu?");

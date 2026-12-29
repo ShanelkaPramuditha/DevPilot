@@ -1,7 +1,7 @@
 //! Cleaning up inside a distribution. Its own files are cleaned as root, those in the home folder as
 //! the user they belong to.
 
-use super::{Cleaned, Found, Kind, WORTH_SHOWING};
+use super::{Cleaned, DOWNLOADS, Found, Kind, WORTH_SHOWING};
 use crate::wsl::Wsl;
 
 static SYSTEM: &[Kind] = &[
@@ -9,40 +9,75 @@ static SYSTEM: &[Kind] = &[
         id: "packages",
         title: "Package downloads",
         detail: "Installed already; downloaded again if needed",
+        about: "Installed programs stay as they are. Going back to an older version of one needs its download again.",
         safe: true,
     },
-    Kind { id: "logs", title: "Old logs", detail: "Closed log files older than a week", safe: true },
+    Kind {
+        id: "logs",
+        title: "Old logs",
+        detail: "Closed log files older than a week",
+        about: "After this you cannot look up what happened earlier than about a week ago. The logs in use are kept.",
+        safe: true,
+    },
     Kind {
         id: "docker-images",
         title: "Unused Docker images",
         detail: "Images without a container; volumes are never touched",
+        about: "All images without a container are deleted. One that you built or loaded yourself and did not push anywhere is gone for good. Containers and volumes are kept.",
         safe: false,
     },
-    Kind { id: "docker-cache", title: "Docker build cache", detail: "The next builds take longer", safe: false },
+    Kind {
+        id: "docker-cache",
+        title: "Docker build cache",
+        detail: "The next builds take longer",
+        about: "The next builds start from the beginning, which can take long and downloads a lot. Images, containers and volumes are kept.",
+        safe: false,
+    },
 ];
 
 static USER: &[Kind] = &[
-    Kind { id: "npm", title: "npm cache", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "yarn", title: "Yarn cache", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "pip", title: "pip cache", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "uv", title: "uv cache", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "cargo", title: "Cargo packages", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "go-build", title: "Go build cache", detail: "The next builds take longer", safe: true },
-    Kind { id: "go-modules", title: "Go modules", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "gradle", title: "Gradle caches", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "nuget", title: "NuGet packages", detail: "Downloaded again if needed", safe: true },
-    Kind { id: "composer", title: "Composer cache", detail: "Downloaded again if needed", safe: true },
+    Kind { id: "npm", title: "npm cache", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "yarn", title: "Yarn cache", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "pip", title: "pip cache", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "uv", title: "uv cache", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "cargo", title: "Cargo packages", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind {
+        id: "go-build",
+        title: "Go build cache",
+        detail: "The next builds take longer",
+        about: "Go makes these again. Your code and your programs are not in here.",
+        safe: true,
+    },
+    Kind { id: "go-modules", title: "Go modules", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "gradle", title: "Gradle caches", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind { id: "nuget", title: "NuGet packages", detail: "Downloaded again if needed", about: DOWNLOADS, safe: true },
+    Kind {
+        id: "composer",
+        title: "Composer cache",
+        detail: "Downloaded again if needed",
+        about: DOWNLOADS,
+        safe: true,
+    },
     Kind {
         id: "huggingface",
         title: "Hugging Face models",
         detail: "Large downloads that programs may still use",
+        about: "Programs that use these models and datasets have to download them again, which can take hours. One that is no longer offered, or that you put there yourself, is gone for good. Your login is kept.",
         safe: false,
     },
-    Kind { id: "trash", title: "Trash", detail: "Files you deleted in a Linux file manager", safe: false },
+    Kind {
+        id: "trash",
+        title: "Trash",
+        detail: "Files you deleted in a Linux file manager",
+        about: "Files you deleted in Linux cannot be restored after this. Look through the largest ones first.",
+        safe: false,
+    },
 ];
 
 /// $1 is "measure" or "clean", the others are what to look at. Prints "found <id> <kilobytes>",
-/// "docker <type>|<size>" and "failed <id> <why>".
+/// "docker <type>|<size>" and "failed <id> <why>". What is found is also listed: "folder <id> <path>" is
+/// emptied, "item <id> <kilobytes> <path>" is one of the largest things in it, and "image <size>|<name>"
+/// is an unused Docker image.
 const SCRIPT: &str = r#"
 folders() {
     case $1 in
@@ -61,7 +96,7 @@ folders() {
     composer) echo "$HOME/.cache/composer" ;;
     # The login is stored next to these.
     huggingface) printf '%s/.cache/huggingface/%s\n' "$HOME" hub "$HOME" xet "$HOME" datasets ;;
-    trash) echo "$HOME/.local/share/Trash" ;;
+    trash) printf '%s/.local/share/Trash/%s\n' "$HOME" files "$HOME" info "$HOME" expunged ;;
     esac | while IFS= read -r folder; do
         # A link may lead to files that are no cache.
         if [ -d "$folder" ] && [ ! -L "$folder" ]; then printf '%s\n' "$folder"; fi
@@ -76,13 +111,34 @@ has_docker() {
     # Its data is in a disk of its own, not in this distribution.
     system=$(timeout 30 docker info --format '{{.OperatingSystem}}') && [ "$system" != 'Docker Desktop' ]
 }
+# Lines of du that begin with the kilobytes, the largest first.
+items() {
+    sort -rn | head -n 11 | while IFS='	' read -r size path; do
+        if [ "$path" = "$2" ]; then echo "found $1 $size"; else printf '%s\n' "item $1 $size $path"; fi
+    done
+}
+images() {
+    used=$(timeout 30 docker ps -aq --no-trunc | while read -r id; do timeout 30 docker inspect --format '{{.Image}}' "$id"; done)
+    timeout 30 docker image ls --no-trunc --format '{{.ID}} {{.Size}}|{{.Repository}}:{{.Tag}}' | while read -r id image; do
+        case "$used" in *"$id"*) ;; *) printf '%s\n' "image $image" ;; esac
+    done
+}
 measure() {
     case $1 in
-    docker-images) if has_docker; then timeout 30 docker system df --format 'docker {{.Type}}|{{.Reclaimable}}'; fi ;;
+    docker-images) if has_docker; then
+        timeout 30 docker system df --format 'docker {{.Type}}|{{.Reclaimable}}'
+        images
+    fi ;;
     docker-cache) ;;
-    logs) echo "found logs $(old_logs du -k | awk '{ sum += $1 } END { print sum + 0 }')" ;;
-    *) echo "found $1 $(folders "$1" | while IFS= read -r folder; do du -skx "$folder"; done |
-        awk '{ sum += $1 } END { print sum + 0 }')" ;;
+    logs)
+        echo "found logs $(old_logs du -k | awk '{ sum += $1 } END { print sum + 0 }')"
+        old_logs du -k | items logs ;;
+    *)
+        echo "found $1 0"
+        folders "$1" | while IFS= read -r folder; do
+            printf '%s\n' "folder $1 $folder"
+            du -akx -d 1 "$folder" | items "$1" "$folder"
+        done ;;
     esac 2>/dev/null
 }
 clean() {
@@ -183,22 +239,58 @@ pub fn clean(wsl: &Wsl, distro: &str, chosen: &[Found]) -> Result<Cleaned, Strin
 
 /// Reads what the script measured.
 pub fn parse(output: &str, kinds: &'static [Kind]) -> Vec<Found> {
-    let read = |line: &str| {
-        let (id, bytes) = if let Some(docker) = line.strip_prefix("docker ") {
-            let (what, size) = docker.split_once('|')?;
+    let mut all: Vec<Found> = Vec::new();
+    for line in output.lines() {
+        // A line that is not understood says nothing.
+        let _ = parse_line(line, kinds, &mut all);
+    }
+    all.iter_mut().for_each(Found::sort);
+    all
+}
+
+/// What was found of a kind so far.
+fn found_in<'a>(all: &'a mut Vec<Found>, kinds: &'static [Kind], id: &str) -> Option<&'a mut Found> {
+    let kind = kinds.iter().find(|kind| kind.id == id)?;
+    let index = all.iter().position(|found| found.kind.id == id).unwrap_or_else(|| {
+        all.push(Found::new(kind));
+        all.len() - 1
+    });
+    all.get_mut(index)
+}
+
+fn parse_line(line: &str, kinds: &'static [Kind], all: &mut Vec<Found>) -> Option<()> {
+    let kilobytes = |text: &str| Some(text.trim().parse::<u64>().ok()? * 1024);
+    let (what, rest) = line.split_once(' ')?;
+    match what {
+        "docker" => {
+            let (what, size) = rest.split_once('|')?;
             let id = match what {
                 "Images" => "docker-images",
                 "Build Cache" => "docker-cache",
                 _ => return None,
             };
-            (id, docker_size(size)?)
-        } else {
-            let (id, size) = line.strip_prefix("found ")?.split_once(' ')?;
-            (id, size.trim().parse::<u64>().ok()? * 1024)
-        };
-        Some(Found { kind: kinds.iter().find(|kind| kind.id == id)?, bytes })
-    };
-    output.lines().filter_map(read).collect()
+            found_in(all, kinds, id)?.bytes += docker_size(size)?;
+        }
+        "image" => {
+            let (size, name) = rest.split_once('|')?;
+            found_in(all, kinds, "docker-images")?.largest.push((name.into(), docker_size(size)?));
+        }
+        "found" => {
+            let (id, size) = rest.split_once(' ')?;
+            found_in(all, kinds, id)?.bytes += kilobytes(size)?;
+        }
+        "folder" => {
+            let (id, path) = rest.split_once(' ')?;
+            found_in(all, kinds, id)?.folders.push(path.into());
+        }
+        "item" => {
+            let (id, rest) = rest.split_once(' ')?;
+            let (size, path) = rest.split_once(' ')?;
+            found_in(all, kinds, id)?.largest.push((path.into(), kilobytes(size)?));
+        }
+        _ => {}
+    }
+    Some(())
 }
 
 /// "1.234GB (56%)", in units of 1000.
