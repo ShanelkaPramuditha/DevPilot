@@ -1,12 +1,16 @@
 # Checks formatting, lints with warnings as errors, and tests every push to main
-# and every pull request, then builds the installers for each architecture the
-# release workflow ships.
+# and every pull request, and builds the installers for each architecture the
+# release workflow ships. The jobs run side by side and keep the compiled packages
+# in the cache of GitHub, which is free for this size. The standard runners are free
+# for public repositories; larger runners are not, so do not use them.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+    # Texts change nothing that is checked here.
+    paths-ignore: ['**.md', 'docs/**', '.claude/**']
   workflow_dispatch:
 
 permissions:
@@ -16,12 +20,31 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Debug information and incremental builds only take time and space here.
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
-  build-and-test:
-    name: Build and test
+  lint:
+    name: Lint
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+
+      - name: Read the version of Rust
+        id: rust
+        shell: bash
+        run: echo "version=$(rustc -V | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v5
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: lint-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
 
       - name: Check formatting
         run: cargo fmt --check
@@ -29,16 +52,46 @@ jobs:
       - name: Lint (warnings as errors)
         run: cargo clippy --locked --all-targets -- -D warnings
 
+      # Only the packages are worth keeping: DevPilot itself is built every time.
+      - name: Prepare the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo clean --locked -p devpilot
+
+  build-and-test:
+    name: Build and test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the version of Rust
+        id: rust
+        shell: bash
+        run: echo "version=$(rustc -V | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v5
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: test-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+
       - name: Test
         run: cargo test --locked --no-fail-fast
+
+      # Only the packages are worth keeping: DevPilot itself is built every time.
+      - name: Prepare the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo clean --locked -p devpilot
 
   # Builds the same installers as a release (versioned 0.0.0-ci.<run>), so problems
   # with building or the installer script show up before tagging. The program and its
   # installer are attached to the workflow run for testing. Without DEVPILOT_REPOSITORY
   # they do not look for updates, which would replace them with the last release.
+  # They are optimised less than a release, so they are a bit larger.
   package-check:
     name: Package check (${{ matrix.arch }})
-    needs: build-and-test
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -49,8 +102,24 @@ jobs:
     env:
       VERSION: 0.0.0-ci.${{ github.run_number }}
       ARCH: ${{ matrix.arch }}
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@v7
+
+      - name: Read the version of Rust
+        id: rust
+        shell: bash
+        run: echo "version=$(rustc -V | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v5
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: package-${{ matrix.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
 
       - name: Build
         shell: pwsh
@@ -92,5 +161,10 @@ jobs:
           path: |
             artifacts/*-setup.exe
             artifacts/publish/${{ matrix.arch }}/DevPilot.exe
-          retention-days: 14
+          retention-days: 7
           if-no-files-found: error
+
+      # Only the packages are worth keeping: DevPilot itself is built every time.
+      - name: Prepare the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo clean --locked -p devpilot --release --target ${{ matrix.target }}

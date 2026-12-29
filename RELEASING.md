@@ -78,7 +78,7 @@ git push origin v1.5.0
 - Use an **annotated** tag (`-a`): it records who released it, when, and why.
 - `git push` alone does not send tags; push the tag explicitly as above.
 
-The **Release** workflow then (about 15 minutes):
+The **Release** workflow then (about 5 minutes):
 
 1. checks the tag format and reads the version from it;
 2. builds and runs all tests at that tag;
