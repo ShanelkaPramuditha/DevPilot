@@ -7,7 +7,9 @@ use super::explore::Explorer;
 use super::widgets::{self, Badge, Item};
 use super::{App, Message, icons, theme};
 use crate::core::format;
+use crate::core::progress::Progress;
 use crate::platform;
+use crate::wsl::Wsl;
 use crate::wsl::storage::{Disk, Disks, ShrinkError};
 
 #[derive(Default)]
@@ -178,12 +180,12 @@ impl App {
     pub(super) fn shrink(&mut self, ctx: &egui::Context, name: String, shut_down: bool, before: String) {
         let keep = self.settings.keep_running.clone();
         let distro = name.clone();
-        let task = move |wsl: &crate::wsl::Wsl| match wsl.shrink(&distro, shut_down, &keep) {
+        let task = move |wsl: &Wsl, progress: &Progress| match wsl.shrink(&distro, shut_down, &keep, progress) {
             Err(ShrinkError::Failed(error)) => Err(error),
             result => Ok(result),
         };
         let busy = format!("Shrinking the disk of {name}... this can take several minutes.");
-        self.operate(ctx, &busy, task, move |app, _, result| match result {
+        self.operate_showing(ctx, &busy, task, move |app, _, result| match result {
             Ok(0) => app.status = format!("{before}The disk file of {name} is already as small as it can be."),
             Ok(freed) => {
                 app.status = format!("{before}Windows got {} back from {name}.", format::size(Some(freed)));

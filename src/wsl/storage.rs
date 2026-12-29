@@ -6,6 +6,8 @@ use std::thread;
 
 use super::version::{self, WslVersion};
 use super::{Distro, Wsl};
+use crate::core::format;
+use crate::core::progress::Progress;
 use crate::platform;
 
 /// The first WSL that can shrink a disk file; 3.0.1 is the first one that is not a preview.
@@ -104,15 +106,25 @@ impl Wsl {
     /// Stops a distribution and shrinks its disk file to what its files need. Returns how many bytes
     /// Windows got back. With `shut_down`, all of WSL is stopped for it. The distributions in `keep`
     /// that ran before are started again, also when it fails.
-    pub fn shrink(&self, distro: &str, shut_down: bool, keep: &[String]) -> Result<u64, ShrinkError> {
+    pub fn shrink(
+        &self,
+        distro: &str,
+        shut_down: bool,
+        keep: &[String],
+        progress: &Progress,
+    ) -> Result<u64, ShrinkError> {
         if !self.can_shrink() {
             return Err(ShrinkError::TooOld);
         }
         self.keeping((!shut_down).then_some(distro), keep, |wsl| {
             let size = || wsl.runner.storage(distro).disk_bytes.unwrap_or(0);
             let before = size();
+            progress.set(if shut_down { "Shutting down WSL".into() } else { format!("Stopping {distro}") }, None);
             if shut_down { wsl.shutdown() } else { wsl.stop(distro) }?;
+            let text = format!("Shrinking {}. WSL does not tell how far it is.", format::size(Some(before)));
+            progress.set(text, None);
             wsl.command(&["--manage", distro, "--compact"])?;
+            progress.set("", None);
             Ok(before.saturating_sub(size()))
         })
     }

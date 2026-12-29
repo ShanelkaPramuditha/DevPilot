@@ -108,3 +108,10 @@ fn blocks_of_a_map_fill_the_area_and_match_the_sizes() {
     assert_eq!(layout(&[5, 5], [0.0; 4]), [[0.0; 4]; 2]);
     assert_eq!(layout(&[0, 0], [1.0, 2.0, 10.0, 10.0]), [[1.0, 2.0, 0.0, 0.0]; 2]);
 }
+
+#[test]
+fn elapsed_counts_like_a_clock() {
+    for (seconds, expected) in [(5, "0:05"), (65, "1:05"), (3729, "1:02:09")] {
+        assert_eq!(format::elapsed(Duration::from_secs(seconds)), expected);
+    }
+}

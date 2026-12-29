@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use devpilot::cleanup::windows::{self, Folders};
 use devpilot::cleanup::{Found, linux};
+use devpilot::core::progress::Progress;
 #[cfg(unix)]
 use devpilot::process;
 use support::{ok, wsl};
@@ -83,7 +84,7 @@ fn only_the_chosen_caches_are_emptied() {
     assert_eq!(pip_cache.folders, [root.join("home/.cache/pip").to_string_lossy()]);
     assert_eq!(pip_cache.largest, [(pip.to_string_lossy().into_owned(), 2000 << 10)]);
 
-    assert_eq!(run(&root, &["clean", "npm", "go-modules", "uv"]), "");
+    assert_eq!(run(&root, &["clean", "npm", "go-modules", "uv"]), "now npm\nnow go-modules\nnow uv\n");
     assert!(!root.join("home/.npm/_cacache/a").exists() && !module.exists());
     assert!(precious.exists() && npm.exists() && pip.exists());
     std::fs::remove_dir_all(root).unwrap();
@@ -95,14 +96,14 @@ fn the_login_of_hugging_face_is_kept() {
     let root = temporary("huggingface");
     let model = write(&root, "home/.cache/huggingface/hub/model", 3000);
     let token = write(&root, "home/.cache/huggingface/token", 1);
-    assert_eq!(run(&root, &["clean", "huggingface"]), "");
+    assert_eq!(run(&root, &["clean", "huggingface"]), "now huggingface\n");
     assert!(!model.exists() && token.exists());
 
     let model = write(&root, "home/.cache/huggingface/xet/model", 3000);
     let folders = Folders { local: root.join("local"), home: root.join("home"), temporary: root.join("temp") };
-    let found = windows::find(&folders);
+    let found = windows::find(&folders, &Progress::default());
     assert_eq!(found.iter().map(|f| f.kind.id).collect::<Vec<_>>(), ["huggingface"]);
-    windows::clean(&folders, &found);
+    windows::clean(&folders, &found, &Progress::default());
     assert!(!model.exists() && token.exists());
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -110,7 +111,9 @@ fn the_login_of_hugging_face_is_kept() {
 #[cfg(unix)]
 #[test]
 fn docker_desktop_is_not_part_of_a_distribution() {
-    for (system, expected) in [("Ubuntu 24.04", "docker Images|2GB\n"), ("Docker Desktop", "")] {
+    for (system, expected) in
+        [("Ubuntu 24.04", "now docker-images\ndocker Images|2GB\n"), ("Docker Desktop", "now docker-images\n")]
+    {
         let root = temporary("docker");
         let docker = format!("case $1 in info) echo '{system}' ;; system) echo 'docker Images|2GB' ;; esac");
         assert_eq!(run_with(&root, &docker, &["measure", "docker-images"]), expected, "{system}");
@@ -141,7 +144,7 @@ fn only_old_closed_logs_and_package_downloads_are_deleted() {
     expected.sort();
     assert_eq!(logs, expected);
 
-    assert_eq!(run(&root, &["clean", "logs", "packages"]), "");
+    assert_eq!(run(&root, &["clean", "logs", "packages"]), "now logs\nnow packages\n");
     assert!(!package.exists());
     assert!(old.iter().all(|file| !root.join("var").join(file).exists()));
     assert!(kept.iter().all(|file| root.join("var").join(file).exists()));
@@ -175,12 +178,12 @@ fn says_what_was_freed_and_what_failed() {
             (false, true) => "found npm 0\n",
         })
     });
-    let found = linux::find(&wsl, "Ubuntu").unwrap();
+    let found = linux::find(&wsl, "Ubuntu", &Progress::default()).unwrap();
     // 100 KB of packages are not worth it.
     assert_eq!(found.iter().map(|f| f.kind.id).collect::<Vec<_>>(), ["npm", "logs"]);
 
     let chosen: Vec<Found> = found;
-    let cleaned = linux::clean(&wsl, "Ubuntu", &chosen).unwrap();
+    let cleaned = linux::clean(&wsl, "Ubuntu", &chosen, &Progress::default()).unwrap();
     assert_eq!((cleaned.freed, &cleaned.problems[..]), (20 << 20, &["Old logs: rm: denied".to_string()][..]));
     let calls = calls.lock().unwrap();
     // Files in the home folder are deleted as their owner.
@@ -201,7 +204,7 @@ fn windows_caches_are_emptied_and_young_temporary_files_stay() {
     let young = write(&root, "temp/setup/young.tmp", 5000);
     age(&young, 30);
 
-    let mut found = windows::find(&folders);
+    let mut found = windows::find(&folders, &Progress::default());
     found.retain(|found| found.kind.id != "recycle-bin");
     let sizes: Vec<_> = found.iter().map(|f| (f.kind.id, f.bytes / 1024)).collect();
     let paths = |index: usize| found[index].largest.iter().map(|(path, _)| PathBuf::from(path)).collect::<Vec<_>>();
@@ -210,7 +213,7 @@ fn windows_caches_are_emptied_and_young_temporary_files_stay() {
     // The young file only looks old: it was unpacked just now with its old date.
     assert!(matches!(sizes[..], [("npm", 3000..3100), ("go-modules", 2000..2100)]), "{sizes:?}");
 
-    let cleaned = windows::clean(&folders, &found);
+    let cleaned = windows::clean(&folders, &found, &Progress::default());
     assert_eq!((cleaned.skipped, cleaned.problems.len()), (0, 0));
     assert!((5000..5200).contains(&(cleaned.freed / 1024)), "{}", cleaned.freed);
     assert!(!npm.exists() && !module.exists() && settings.exists() && young.exists());
@@ -230,9 +233,9 @@ fn links_in_windows_caches_are_not_followed() {
     std::fs::create_dir_all(root.join("local/uv")).unwrap();
     symlink(root.join("precious"), root.join("local/uv/cache")).unwrap();
 
-    let found = windows::find(&folders);
+    let found = windows::find(&folders, &Progress::default());
     assert_eq!(found.iter().map(|f| f.kind.id).collect::<Vec<_>>(), ["pip"]);
-    windows::clean(&folders, &found);
+    windows::clean(&folders, &found, &Progress::default());
     assert!(precious.exists() && !root.join("local/pip/cache/link").is_symlink());
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -241,7 +244,7 @@ fn links_in_windows_caches_are_not_followed() {
 fn a_missing_variable_does_not_lead_to_the_current_folder() {
     let nothing = || std::path::PathBuf::new();
     let folders = Folders { local: nothing(), home: nothing(), temporary: nothing() };
-    assert!(windows::find(&folders).iter().all(|found| found.kind.id == "recycle-bin"));
+    assert!(windows::find(&folders, &Progress::default()).iter().all(|found| found.kind.id == "recycle-bin"));
 }
 
 #[test]
@@ -284,7 +287,7 @@ fn the_trash_is_listed_and_emptied() {
     let [_, user] = linux::kinds();
     let found = linux::parse(&run(&root, &["measure", "trash"]), user);
     assert_eq!(found[0].largest[0], (file.to_string_lossy().into_owned(), 3000 << 10));
-    assert_eq!(run(&root, &["clean", "trash"]), "");
+    assert_eq!(run(&root, &["clean", "trash"]), "now trash\n");
     assert!(!file.exists());
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -294,5 +297,58 @@ fn everything_explains_what_deleting_it_means() {
     let [system, user] = linux::kinds();
     for kind in system.iter().chain(user) {
         assert!(kind.about.ends_with('.'), "{}", kind.id);
+    }
+}
+
+#[test]
+fn a_cleanup_tells_how_far_it_is() {
+    let progress = Progress::default();
+    let steps = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (shown, seen) = (progress.clone(), steps.clone());
+    let (wsl, _) = wsl(move |args, _| {
+        let step = shown.step();
+        seen.lock().unwrap().push((step.text, step.done.map(|done| (done * 100.0).round())));
+        ok(match (args.contains(&"clean"), args.contains(&"root")) {
+            (false, true) => "now packages\nnow logs\nfound logs 10240\n",
+            (false, false) => "now npm\nfound npm 30720\n",
+            _ => "",
+        })
+    });
+    let mut found = linux::find(&wsl, "Ubuntu", &progress).unwrap();
+    // The second kind of all is looked at.
+    let kinds = linux::kinds().iter().map(|kinds| kinds.len()).sum::<usize>() as f32;
+    let expected = [(String::new(), None), ("Looking at: Old logs".into(), Some((100.0_f32 / kinds).round()))];
+    assert_eq!(steps.lock().unwrap()[..], expected);
+
+    steps.lock().unwrap().clear();
+    found.sort_by_key(|found| found.bytes);
+    linux::clean(&wsl, "Ubuntu", &found, &progress).unwrap();
+    // The logs are a quarter of what is deleted.
+    let steps: Vec<_> = steps.lock().unwrap().iter().map(|(_, done)| *done).collect();
+    assert_eq!(steps[1..], [Some(25.0), Some(25.0), Some(100.0)]);
+}
+
+#[test]
+fn cleaning_up_windows_ends_at_all_of_it() {
+    let root = temporary("progress");
+    let folders = Folders { local: root.join("local"), home: root.join("home"), temporary: root.join("temp") };
+    write(&root, "local/npm-cache/_cacache/a", 3000);
+    let progress = Progress::default();
+    let mut found = windows::find(&folders, &progress);
+    assert_eq!(progress.step().done, Some(1.0));
+    found.retain(|found| found.kind.id == "npm");
+    windows::clean(&folders, &found, &progress);
+    assert_eq!((progress.step().text.as_str(), progress.step().done), ("Deleting: npm cache", Some(1.0)));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_error_leaves_out_what_was_reported_before() {
+    for (output, expected) in [
+        ("now npm\nfound npm 5\nThe disk is damaged.\n", "The disk is damaged."),
+        ("now npm\n", "The cleanup of Ubuntu stopped before it was done."),
+    ] {
+        let (wsl, _) = wsl(move |_, _| support::failed(output));
+        assert_eq!(linux::find(&wsl, "Ubuntu", &Progress::default()).err().unwrap(), expected);
     }
 }

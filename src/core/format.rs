@@ -34,6 +34,15 @@ pub fn duration(time: Duration) -> String {
     }
 }
 
+/// How long something has been running, such as "1:05" or "1:02:09".
+pub fn elapsed(time: Duration) -> String {
+    let seconds = time.as_secs();
+    match seconds / 3600 {
+        0 => format!("{}:{:02}", seconds / 60, seconds % 60),
+        hours => format!("{hours}:{:02}:{:02}", seconds / 60 % 60, seconds % 60),
+    }
+}
+
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// The day of "2026-10-01T09:30:00Z", written like `date` does.
