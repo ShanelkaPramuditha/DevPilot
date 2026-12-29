@@ -36,15 +36,33 @@ impl App {
             Some(Err(error)) => return widgets::placeholder(ui, icons::WARNING, "The disks could not be read", error),
             None => return widgets::placeholder(ui, "", "Measuring the disks...", ""),
         };
-        if disks.rows.is_empty() && disks.docker.is_none() {
-            let text = "Install a distribution on the Available page.";
-            return widgets::placeholder(ui, icons::DISK, "No distributions yet", text);
-        }
-
         let idle = self.busy.is_none();
         let mut chosen = None;
         let mut open_folder = None;
+        let mut open_cleanup = false;
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let item = Item {
+                label: "Windows, temporary files, developer caches and the Recycle Bin",
+                selected: false,
+                badge: Badge::Icon(icons::WINDOW),
+                title: "Windows",
+                chips: &[],
+                detail: "Temporary files, developer caches and the Recycle Bin",
+            };
+            widgets::item(ui, &item, |ui| {
+                if widgets::icon_button(ui, icons::BROOM, "Clean Up...", "Clean up Windows", idle).clicked() {
+                    chosen = Some(Action::CleanUpWindows);
+                }
+                let system = widgets::icon_button(ui, icons::OPEN, "System Files", "", true);
+                open_cleanup = system
+                    .on_hover_text("Opens the storage page of Windows, which can also remove old updates.")
+                    .clicked();
+            });
+            ui.add_space(4.0);
+            if disks.rows.is_empty() && disks.docker.is_none() {
+                return;
+            }
+
             widgets::card(ui, |ui| {
                 ui.label(
                     "The disk file of a distribution grows when it needs more space, but does not get smaller when you \
@@ -126,6 +144,9 @@ impl App {
         let ctx = ui.ctx().clone();
         if let Some(action) = chosen {
             self.request(&ctx, action);
+        }
+        if open_cleanup && let Err(error) = platform::open("ms-settings:storagesense") {
+            self.error = Some(error);
         }
         if let Some(folder) = open_folder {
             self.opened(&ctx, "Opening the folder", platform::open_folder(&folder));

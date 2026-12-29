@@ -2,22 +2,20 @@
 
 mod support;
 
-#[cfg(unix)]
 use std::path::{Path, PathBuf};
 
+use devpilot::cleanup::windows::{self, Folders};
 use devpilot::cleanup::{Found, linux};
 #[cfg(unix)]
 use devpilot::process;
 use support::{ok, wsl};
 
-#[cfg(unix)]
 fn temporary(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("devpilot-clean-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     folder
 }
 
-#[cfg(unix)]
 fn write(root: &Path, file: &str, kilobytes: usize) -> PathBuf {
     let file = root.join(file);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -44,7 +42,6 @@ fn run(root: &Path, args: &[&str]) -> String {
     output.stdout
 }
 
-#[cfg(unix)]
 fn age(file: &Path, days: u64) {
     let time = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 3600);
     std::fs::File::options().write(true).open(file).unwrap().set_modified(time).unwrap();
@@ -145,4 +142,58 @@ fn says_what_was_freed_and_what_failed() {
     // Files in the home folder are deleted as their owner.
     assert!(calls.iter().any(|call| call == "--distribution Ubuntu --exec sh -s -- clean npm"));
     assert!(calls.iter().any(|call| call == "--distribution Ubuntu --user root --exec sh -s -- clean logs"));
+}
+
+#[test]
+fn windows_caches_are_emptied_and_young_temporary_files_stay() {
+    let root = temporary("windows");
+    let folders = Folders { local: root.join("local"), home: root.join("home"), temporary: root.join("temp") };
+    let npm = write(&root, "local/npm-cache/_cacache/a/b", 3000);
+    let settings = write(&root, "local/npm-cache/settings", 1);
+    let module = write(&root, "home/go/pkg/mod/x.go", 2000);
+    let mut permissions = std::fs::metadata(&module).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&module, permissions).unwrap();
+    let young = write(&root, "temp/setup/young.tmp", 5000);
+    age(&young, 30);
+
+    let found = windows::find(&folders);
+    let sizes: Vec<_> =
+        found.iter().map(|f| (f.kind.id, f.bytes / 1024)).filter(|(id, _)| *id != "recycle-bin").collect();
+    // The young file only looks old: it was unpacked just now with its old date.
+    assert!(matches!(sizes[..], [("npm", 3000..3100), ("go-modules", 2000..2100)]), "{sizes:?}");
+
+    let chosen: Vec<Found> = found.into_iter().filter(|found| found.kind.id != "recycle-bin").collect();
+    let cleaned = windows::clean(&folders, &chosen);
+    assert_eq!((cleaned.skipped, cleaned.problems.len()), (0, 0));
+    assert!((5000..5200).contains(&(cleaned.freed / 1024)), "{}", cleaned.freed);
+    assert!(!npm.exists() && !module.exists() && settings.exists() && young.exists());
+    assert!(root.join("local/npm-cache/_cacache").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn links_in_windows_caches_are_not_followed() {
+    use std::os::unix::fs::symlink;
+    let root = temporary("links");
+    let folders = Folders { local: root.join("local"), home: root.join("home"), temporary: root.join("temp") };
+    let precious = write(&root, "precious/file", 4000);
+    write(&root, "local/pip/cache/wheel", 2000);
+    symlink(root.join("precious"), root.join("local/pip/cache/link")).unwrap();
+    std::fs::create_dir_all(root.join("local/uv")).unwrap();
+    symlink(root.join("precious"), root.join("local/uv/cache")).unwrap();
+
+    let found = windows::find(&folders);
+    assert_eq!(found.iter().map(|f| f.kind.id).collect::<Vec<_>>(), ["pip"]);
+    windows::clean(&folders, &found);
+    assert!(precious.exists() && !root.join("local/pip/cache/link").is_symlink());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_missing_variable_does_not_lead_to_the_current_folder() {
+    let nothing = || std::path::PathBuf::new();
+    let folders = Folders { local: nothing(), home: nothing(), temporary: nothing() };
+    assert!(windows::find(&folders).iter().all(|found| found.kind.id == "recycle-bin"));
 }

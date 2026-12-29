@@ -24,6 +24,19 @@ pub fn size_on_drive(file: &Path) -> Option<u64> {
     Some(std::fs::metadata(file).ok()?.blocks() * 512)
 }
 
+pub fn space_of(_: &Path, metadata: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    if metadata.is_symlink() { 0 } else { metadata.blocks() * 512 }
+}
+
+pub fn recycle_bin_size() -> Option<u64> {
+    None
+}
+
+pub fn empty_recycle_bin() -> Result<(), String> {
+    Err(ONLY_WINDOWS.into())
+}
+
 pub fn has_distros() -> bool {
     false
 }

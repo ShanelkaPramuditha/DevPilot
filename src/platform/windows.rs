@@ -1,17 +1,22 @@
 //! The parts that call Windows.
 
 use std::ffi::OsStr;
+use std::fs::Metadata;
+use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
+use std::ptr::{null, null_mut};
 
 use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 use windows_sys::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
 use windows_sys::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_SPARSE_FILE, GetCompressedFileSizeW, GetDiskFreeSpaceExW, INVALID_FILE_SIZE,
+    FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+    FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_SPARSE_FILE, GetCompressedFileSizeW, GetDiskFreeSpaceExW,
+    INVALID_FILE_SIZE,
 };
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -22,7 +27,8 @@ use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMA
 use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
 use windows_sys::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
-    SHELLEXECUTEINFOW, SHFILEOPSTRUCTW, SHFileOperationW, ShellExecuteExW, ShellExecuteW,
+    SHELLEXECUTEINFOW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW, SHFILEOPSTRUCTW,
+    SHFileOperationW, SHQUERYRBINFO, SHQueryRecycleBinW, ShellExecuteExW, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_HIDE, SW_SHOWNORMAL};
 
@@ -86,6 +92,40 @@ pub fn size_on_drive(file: &Path) -> Option<u64> {
     let low = unsafe { GetCompressedFileSizeW(path.as_ptr(), &mut high) };
     // This value is also the lower half of some real sizes, but then the length is close to it.
     Some(if low == INVALID_FILE_SIZE { length } else { u64::from(high) << 32 | u64::from(low) })
+}
+
+/// The same for a file whose details are known, which is quicker for many files.
+pub fn space_of(file: &Path, metadata: &Metadata) -> u64 {
+    // These take another space than their length says. Files that OneDrive keeps online are among them.
+    const SPECIAL: u32 = FILE_ATTRIBUTE_SPARSE_FILE
+        | FILE_ATTRIBUTE_COMPRESSED
+        | FILE_ATTRIBUTE_OFFLINE
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN;
+    if metadata.is_symlink() {
+        0
+    } else if metadata.file_attributes() & SPECIAL != 0 {
+        size_on_drive(file).unwrap_or(0)
+    } else {
+        // Files are stored in blocks of this size on nearly every drive.
+        metadata.len().next_multiple_of(4096)
+    }
+}
+
+/// What the Recycle Bins of all drives hold.
+pub fn recycle_bin_size() -> Option<u64> {
+    let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    // SAFETY: without a path it looks at all drives; `info` has its size filled in and outlives the call.
+    let result = unsafe { SHQueryRecycleBinW(null(), &mut info) };
+    (result == 0).then_some(info.i64Size as u64)
+}
+
+/// Empties the Recycle Bins of all drives. DevPilot asked already.
+pub fn empty_recycle_bin() -> Result<(), String> {
+    let quietly = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
+    // SAFETY: neither a window nor a path is given.
+    let result = unsafe { SHEmptyRecycleBinW(null_mut(), null(), quietly) };
+    if result == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(result).to_string()) }
 }
 
 /// Whether a disk file gives freed space back to Windows.

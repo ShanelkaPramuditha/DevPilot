@@ -1,25 +1,58 @@
-//! The Clean Up dialog: caches and old files to delete, each with its size.
+//! The Clean Up dialog: caches and old files to delete, each with its size, in a distribution or in
+//! Windows.
 
 use eframe::egui::{self, RichText, ScrollArea, Ui};
 
 use super::{App, Dialog, icons, theme, widgets};
+use crate::cleanup::windows::{self, Folders};
 use crate::cleanup::{Cleaned, Found, linux};
 use crate::core::format;
+use crate::wsl::{Distro, Wsl};
+
+/// Where to clean up.
+#[derive(Clone, PartialEq)]
+pub enum Place {
+    Windows,
+    Distro(String),
+}
+
+impl Place {
+    fn name(&self) -> &str {
+        match self {
+            Place::Windows => "Windows",
+            Place::Distro(name) => name,
+        }
+    }
+
+    fn find(&self, wsl: &Wsl) -> Result<Vec<Found>, String> {
+        match self {
+            Place::Windows => Ok(windows::find(&Folders::of_user())),
+            Place::Distro(name) => linux::find(wsl, name),
+        }
+    }
+
+    fn clean(&self, wsl: &Wsl, chosen: &[Found]) -> Result<Cleaned, String> {
+        match self {
+            Place::Windows => Ok(windows::clean(&Folders::of_user(), chosen)),
+            Place::Distro(name) => linux::clean(wsl, name, chosen),
+        }
+    }
+}
 
 pub struct CleanUpDialog {
-    distro: String,
+    place: Place,
     /// What was found and whether it is chosen; nothing until it was read.
     found: Option<Vec<(Found, bool)>>,
     can_shrink: bool,
 }
 
 impl CleanUpDialog {
-    pub fn open(app: &mut App, ctx: &egui::Context, distro: String) {
-        let shrinks = |d: &crate::wsl::Distro| d.name == distro && d.version == 2 && !d.sparse;
-        let has_disk = app.distros().iter().any(shrinks);
-        let busy = format!("Looking for files to clean up in {distro}...");
-        app.dialog = Some(Dialog::CleanUp(Self { distro: distro.clone(), found: None, can_shrink: false }));
-        let find = move |wsl: &crate::wsl::Wsl| Ok((linux::find(wsl, &distro)?, has_disk && wsl.can_shrink()));
+    pub fn open(app: &mut App, ctx: &egui::Context, place: Place) {
+        let shrinks = |d: &Distro| d.name == place.name() && d.version == 2 && !d.sparse;
+        let has_disk = place != Place::Windows && app.distros().iter().any(shrinks);
+        let busy = format!("Looking for files to clean up in {}...", place.name());
+        app.dialog = Some(Dialog::CleanUp(Self { place: place.clone(), found: None, can_shrink: false }));
+        let find = move |wsl: &Wsl| Ok((place.find(wsl)?, has_disk && wsl.can_shrink()));
         app.operate(ctx, &busy, find, |app, _, (found, can_shrink)| {
             if let Some(Dialog::CleanUp(dialog)) = &mut app.dialog {
                 dialog.found = Some(found.into_iter().map(|found| (found.clone(), found.kind.safe)).collect());
@@ -33,7 +66,7 @@ impl CleanUpDialog {
         let mut start = None;
         let modal = widgets::dialog(ctx, egui::Id::unique("cleanup")).show(ctx, |ui| {
             ui.set_width(560.0);
-            ui.label(RichText::new(format!("Clean up {}", self.distro)).font(theme::semibold(18.0)));
+            ui.label(RichText::new(format!("Clean up {}", self.place.name())).font(theme::semibold(18.0)));
             ui.add_space(6.0);
             self.list(ui, idle);
             ui.add_space(10.0);
@@ -83,7 +116,7 @@ impl CleanUpDialog {
             ui.label("There is nothing worth cleaning up.");
             return;
         }
-        ui.weak("What comes back by itself is chosen already.");
+        ui.weak("Caches and old files that nothing needs are chosen already.");
         ui.add_space(4.0);
         ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
             for (found, chosen) in found {
@@ -105,37 +138,42 @@ impl CleanUpDialog {
         let chosen: Vec<Found> = self.chosen().cloned().collect();
         let size = format::size(Some(chosen.iter().map(|found| found.bytes).sum()));
         let titles: Vec<&str> = chosen.iter().map(|found| found.kind.title).collect();
-        let distro = self.distro.clone();
-        let mut text = format!("This deletes from {distro}: {}. It cannot be undone.", titles.join(", "));
+        let place = self.place.clone();
+        let name = place.name().to_string();
+        let mut text = format!("This deletes from {name}: {}. It cannot be undone.", titles.join(", "));
         if shrink {
-            text +=
-                &format!("\n\nThen {distro} is stopped, with all programs in it, and its disk file is made smaller.");
+            text += &format!("\n\nThen {name} is stopped, with all programs in it, and its disk file is made smaller.");
         }
         let button = if shrink { "Delete and Shrink" } else { "Delete" };
-        app.ask(&format!("Delete {size} from {distro}?"), &text, button, move |app, ctx| {
+        app.ask(&format!("Delete {size} from {name}?"), &text, button, move |app, ctx| {
             app.dialog = None;
-            app.clean_up(ctx, distro, chosen, shrink);
+            app.clean_up(ctx, place, chosen, shrink);
         });
     }
 }
 
 impl App {
-    fn clean_up(&mut self, ctx: &egui::Context, distro: String, chosen: Vec<Found>, shrink: bool) {
-        let name = distro.clone();
-        let task = move |wsl: &crate::wsl::Wsl| linux::clean(wsl, &name, &chosen);
-        let busy = format!("Cleaning up {distro}... this can take a few minutes.");
+    fn clean_up(&mut self, ctx: &egui::Context, place: Place, chosen: Vec<Found>, shrink: bool) {
+        let name = place.name().to_string();
+        let busy = format!("Cleaning up {name}... this can take a few minutes.");
+        let task = move |wsl: &Wsl| place.clean(wsl, &chosen);
         self.operate(ctx, &busy, task, move |app, ctx, cleaned| {
-            app.show_cleaned(&distro, &cleaned);
+            app.status = describe(&name, &cleaned);
+            if !cleaned.problems.is_empty() {
+                app.inform("Not everything could be deleted", &cleaned.problems.join("\n"));
+            }
             if shrink {
-                app.shrink(ctx, distro, false);
+                app.shrink(ctx, name, false);
             }
         });
     }
+}
 
-    fn show_cleaned(&mut self, place: &str, cleaned: &Cleaned) {
-        self.status = format!("Cleaned up {} in {place}.", format::size(Some(cleaned.freed)));
-        if !cleaned.problems.is_empty() {
-            self.inform("Not everything could be deleted", &cleaned.problems.join("\n"));
-        }
-    }
+fn describe(place: &str, cleaned: &Cleaned) -> String {
+    let skipped = match cleaned.skipped {
+        0 => String::new(),
+        1 => " One file is in use and was left alone.".into(),
+        count => format!(" {count} files are in use and were left alone."),
+    };
+    format!("Cleaned up {} in {place}.{skipped}", format::size(Some(cleaned.freed)))
 }

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use super::cleanup::CleanUpDialog;
+use super::cleanup::{CleanUpDialog, Place};
 use super::copies::{CloneForm, ImportForm};
 use super::icons;
 use super::mounts::MountsDialog;
@@ -29,6 +29,7 @@ pub enum Action {
     Convert(String, u8),
     /// Deletes caches in it.
     CleanUp(String),
+    CleanUpWindows,
     /// Makes the disk file smaller.
     Shrink(String),
     Clone(String),
@@ -76,8 +77,15 @@ impl Action {
     }
 
     /// The actions that are not about one distribution.
-    pub fn general() -> [Action; 5] {
-        [Action::Import, Action::SharedSettings, Action::Shutdown, Action::FreeCache, Action::UpdateWsl]
+    pub fn general() -> [Action; 6] {
+        [
+            Action::Import,
+            Action::SharedSettings,
+            Action::Shutdown,
+            Action::FreeCache,
+            Action::UpdateWsl,
+            Action::CleanUpWindows,
+        ]
     }
 
     /// The ones an item of the Installed page has its own buttons for; the others are in its menu.
@@ -104,7 +112,7 @@ impl Action {
             Action::Import => icons::IMPORT,
             Action::UpdateWsl => icons::UPDATE,
             Action::Shutdown => icons::POWER,
-            Action::FreeCache | Action::CleanUp(_) => icons::BROOM,
+            Action::FreeCache | Action::CleanUp(_) | Action::CleanUpWindows => icons::BROOM,
         }
     }
 
@@ -122,6 +130,7 @@ impl Action {
             Action::Convert(_, 1) => "Convert to WSL 1",
             Action::Convert(..) => "Convert to WSL 2",
             Action::CleanUp(_) => "Clean Up...",
+            Action::CleanUpWindows => "Clean Up Windows...",
             Action::Shrink(_) => "Shrink Disk...",
             Action::Clone(_) => "Clone...",
             Action::Export(_) => "Export...",
@@ -223,7 +232,8 @@ impl App {
                 let done = format!("{name} was unregistered");
                 self.change(ctx, format!("Unregistering {name}..."), done, move |wsl| wsl.unregister(&name));
             }
-            Action::CleanUp(name) => CleanUpDialog::open(self, ctx, name),
+            Action::CleanUp(name) => CleanUpDialog::open(self, ctx, Place::Distro(name)),
+            Action::CleanUpWindows => CleanUpDialog::open(self, ctx, Place::Windows),
             Action::Shrink(name) => self.shrink(ctx, name, false),
             Action::InstallWsl => self.operate(
                 ctx,

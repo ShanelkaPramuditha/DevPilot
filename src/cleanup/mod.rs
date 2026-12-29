@@ -1,6 +1,7 @@
 //! Caches and old files that can be deleted, in a distribution or in Windows.
 
 pub mod linux;
+pub mod windows;
 
 /// Smaller finds are not worth showing.
 const WORTH_SHOWING: u64 = 1 << 20;
@@ -25,6 +26,8 @@ pub struct Found {
 #[derive(Debug, Default, PartialEq)]
 pub struct Cleaned {
     pub freed: u64,
+    /// How many files are in use and were left alone.
+    pub skipped: u32,
     /// What went wrong, for the user to read.
     pub problems: Vec<String>,
 }

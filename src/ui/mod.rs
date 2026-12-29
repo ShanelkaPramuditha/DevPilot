@@ -86,7 +86,7 @@ impl Page {
             Page::Installed => "The Linux distributions on this PC.",
             Page::Available => "Distributions you can install.",
             Page::Usage => "Live CPU, memory, disk and ports of the running distributions.",
-            Page::Storage => "What the disks of your distributions take, and how to get it back.",
+            Page::Storage => "What takes space on this PC, and how to get it back.",
             Page::Remote => "Reach a distribution from other computers, on your network or from anywhere.",
             Page::Tools => "Install, update and remove developer tools on Windows or inside a distribution.",
             Page::Ssh => "Servers you connect to by name, from your SSH config file.",
