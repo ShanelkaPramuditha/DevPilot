@@ -16,10 +16,10 @@ sha2 = "0.11.3"
 # Windows has its own TLS and certificate store, which keeps the program small.
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["accesskit"] }
-rfd = { version = "0.17", default-features = false }
+rfd = { version = "0.18", default-features = false }
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
-windows-registry = "0.6"
-windows-sys = { version = "0.61", features = [
+windows-registry = "0.101"
+windows-sys = { version = "0.101", features = [
     "Wdk_System_SystemInformation",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
