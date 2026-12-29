@@ -5,11 +5,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{
+    self, Align2, Color32, FontId, Rect, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    WidgetInfo, pos2, vec2,
+};
 
 use super::widgets::{self, Badge, Item};
 use super::{App, Message, icons, theme};
-use crate::core::format;
+use crate::core::{format, treemap};
 use crate::explore::{self, Kind, Node, Progress, Scan, Way, linux};
 use crate::platform::{self, Drive, Pick};
 use crate::wsl::storage::docker_disk;
@@ -349,6 +352,12 @@ impl Explorer {
             widgets::placeholder(ui, icons::FOLDER, "Nothing is in this folder", "");
             return None;
         }
+        // Without much room, the list is worth more than the map.
+        let height = (ui.available_height() * 0.5).floor();
+        if height >= 130.0 {
+            click = self.map(ui, open, height);
+            ui.add_space(6.0);
+        }
         widgets::table_header(ui, &FOLDERS);
         rows(ui, open.children.len(), |ui, index| {
             let node = &open.children[index];
@@ -384,6 +393,46 @@ impl Explorer {
         click
     }
 
+    /// Draws the open folder as blocks, with what is in its folders as blocks in them.
+    fn map(&self, ui: &mut Ui, open: &Node, height: f32) -> Option<Click> {
+        let (area, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        let label = "Map of the folder. The list below shows the same.";
+        response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, label));
+        let mut blocks = Vec::new();
+        place(open, area, &mut self.open.clone(), &mut blocks);
+
+        let painter = ui.painter_at(area);
+        for block in &blocks {
+            let color = match block.kind {
+                Kind::Rest => MAP_REST,
+                // What is deeper is a little lighter, so its edges can be seen.
+                _ => MAP[block.way[self.open.len()] % MAP.len()]
+                    .lerp_to_gamma(Color32::WHITE, 0.06 * block.depth.min(3) as f32),
+            };
+            painter.rect(block.rect, 2.0, color, Stroke::new(1.0, theme::palette(ui).card), StrokeKind::Inside);
+            if block.rect.width() > 46.0 && block.rect.height() > 18.0 {
+                let place = block.rect.min + vec2(5.0, 3.0);
+                let text = painter.with_clip_rect(block.rect.shrink(3.0).intersect(area));
+                text.text(place, Align2::LEFT_TOP, &block.name, FontId::proportional(12.0), Color32::WHITE);
+            }
+        }
+        if let Some(block) = blocks.iter().find(|block| self.selected.as_ref() == Some(&block.way)) {
+            painter.rect_stroke(block.rect, 2.0, Stroke::new(3.0, Color32::WHITE), StrokeKind::Inside);
+        }
+
+        // The last one that contains the pointer is the deepest.
+        let pointer = response.interact_pointer_pos().or(response.hover_pos())?;
+        let block = blocks.into_iter().rfind(|block| block.rect.contains(pointer))?;
+        let response = response.on_hover_text(format!("{} · {}", block.name, format::size(Some(block.bytes))));
+        match block.kind {
+            Kind::Folder if response.double_clicked() => Some(Click::Open(block.way)),
+            Kind::Rest => None,
+            _ if response.double_clicked() => Some(Click::Open(block.way[..block.way.len() - 1].to_vec())),
+            _ if response.clicked() => Some(Click::Select(block.way)),
+            _ => None,
+        }
+    }
+
     fn files(&self, ui: &mut Ui, scan: &Scan) -> Option<Click> {
         let mut click = None;
         if self.largest.is_empty() {
@@ -408,6 +457,54 @@ impl Explorer {
         });
         click
     }
+}
+
+/// Colours that white text can be read on.
+const MAP: [Color32; 8] = [
+    Color32::from_rgb(0x3F, 0x51, 0xB5),
+    Color32::from_rgb(0x00, 0x6E, 0x64),
+    Color32::from_rgb(0xA0, 0x3A, 0x1E),
+    Color32::from_rgb(0x7B, 0x2F, 0x8E),
+    Color32::from_rgb(0x2E, 0x6B, 0x2F),
+    Color32::from_rgb(0x8A, 0x55, 0x00),
+    Color32::from_rgb(0x1C, 0x62, 0x91),
+    Color32::from_rgb(0xA0, 0x2A, 0x55),
+];
+const MAP_REST: Color32 = Color32::from_rgb(0x5A, 0x62, 0x70);
+
+struct Block {
+    rect: Rect,
+    way: Way,
+    kind: Kind,
+    name: String,
+    bytes: u64,
+    /// How many folders below the open one.
+    depth: usize,
+}
+
+/// Places the children of a folder in an area, and theirs in them while there is room.
+fn place(folder: &Node, area: Rect, way: &mut Way, blocks: &mut Vec<Block>) {
+    fn place_in(folder: &Node, area: Rect, way: &mut Way, depth: usize, blocks: &mut Vec<Block>) {
+        let sizes: Vec<u64> = folder.children.iter().map(|child| child.bytes).collect();
+        let areas = treemap::layout(&sizes, [area.left(), area.top(), area.width(), area.height()]);
+        for (index, (child, [left, top, width, height])) in folder.children.iter().zip(areas).enumerate() {
+            // Too small to see or to click.
+            if width < 4.0 || height < 4.0 {
+                continue;
+            }
+            let rect = Rect::from_min_size(pos2(left, top), vec2(width, height));
+            way.push(index);
+            let (name, kind, bytes) = (child.name.to_string(), child.kind, child.bytes);
+            blocks.push(Block { rect, way: way.clone(), kind, name, bytes, depth });
+            // The name of the folder stays above what is in it.
+            let inside = Rect::from_min_max(rect.min + vec2(3.0, 20.0), rect.max - vec2(3.0, 3.0));
+            if inside.width() > 24.0 && inside.height() > 16.0 {
+                place_in(child, inside, way, depth + 1, blocks);
+            }
+            way.pop();
+        }
+    }
+    place_in(folder, area, way, 0, blocks);
 }
 
 /// A list that only draws the rows in view.
