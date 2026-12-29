@@ -30,7 +30,8 @@ struct Running {
 
 #[derive(Default)]
 pub struct Explorer {
-    drives: Vec<Drive>,
+    /// Nothing until they were read.
+    drives: Option<Vec<Drive>>,
     /// The folder typed by the user.
     folder: String,
     running: Option<Running>,
@@ -67,7 +68,7 @@ impl App {
     pub(super) fn load_drives(&self, ctx: &egui::Context) {
         self.work(ctx, |_| {
             let drives = platform::drives();
-            Message::Then(Box::new(|app, _| app.storage.explorer.drives = drives))
+            Message::Then(Box::new(|app, _| app.storage.explorer.drives = Some(drives)))
         });
     }
 
@@ -226,45 +227,52 @@ impl Explorer {
             });
         });
         ui.add_space(4.0);
-        for drive in &self.drives {
-            let used = drive.total.saturating_sub(drive.free);
-            let detail = format!("{} used, {} free", format::size(Some(used)), format::size(Some(drive.free)));
-            let name = drive.root.trim_end_matches('\\');
-            let item = Item {
-                label: &format!("Drive {name}, {detail}"),
-                selected: false,
-                badge: Badge::Icon(icons::DISK),
-                title: name,
-                chips: &[],
-                detail: &detail,
-            };
-            widgets::item(ui, &item, |ui| {
-                if widgets::icon_button(ui, icons::SEARCH, "Scan", &format!("Scan {name}"), true).clicked() {
-                    click = Some(Click::Scan(Target::Folder(PathBuf::from(&drive.root))));
-                }
-                ui.scope(|ui| {
-                    ui.set_max_width(160.0);
-                    let percent = 100.0 * used as f64 / drive.total.max(1) as f64;
-                    let colors = theme::palette(ui);
-                    widgets::meter(ui, percent, if percent > 90.0 { colors.warning } else { colors.accent });
+        // Otherwise the distributions would move when the drives appear, just as they are clicked.
+        let Some(drives) = &self.drives else {
+            ui.spinner();
+            return click;
+        };
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            for drive in drives {
+                let used = drive.total.saturating_sub(drive.free);
+                let detail = format!("{} used, {} free", format::size(Some(used)), format::size(Some(drive.free)));
+                let name = drive.root.trim_end_matches('\\');
+                let item = Item {
+                    label: &format!("Drive {name}, {detail}"),
+                    selected: false,
+                    badge: Badge::Icon(icons::DISK),
+                    title: name,
+                    chips: &[],
+                    detail: &detail,
+                };
+                widgets::item(ui, &item, |ui| {
+                    if widgets::icon_button(ui, icons::SEARCH, "Scan", &format!("Scan {name}"), true).clicked() {
+                        click = Some(Click::Scan(Target::Folder(PathBuf::from(&drive.root))));
+                    }
+                    ui.scope(|ui| {
+                        ui.set_max_width(160.0);
+                        let percent = 100.0 * used as f64 / drive.total.max(1) as f64;
+                        let colors = theme::palette(ui);
+                        widgets::meter(ui, percent, if percent > 90.0 { colors.warning } else { colors.accent });
+                    });
                 });
-            });
-        }
-        for name in distros {
-            let item = Item {
-                label: &format!("The files of {name}"),
-                selected: false,
-                badge: Badge::Letter(name, widgets::distro_color(name)),
-                title: name,
-                chips: &[],
-                detail: "The files in this distribution",
-            };
-            widgets::item(ui, &item, |ui| {
-                if widgets::icon_button(ui, icons::SEARCH, "Scan", &format!("Scan {name}"), true).clicked() {
-                    click = Some(Click::Scan(Target::Distro(name.clone())));
-                }
-            });
-        }
+            }
+            for name in distros {
+                let item = Item {
+                    label: &format!("The files of {name}"),
+                    selected: false,
+                    badge: Badge::Letter(name, widgets::distro_color(name)),
+                    title: name,
+                    chips: &[],
+                    detail: "The files in this distribution",
+                };
+                widgets::item(ui, &item, |ui| {
+                    if widgets::icon_button(ui, icons::SEARCH, "Scan", &format!("Scan {name}"), true).clicked() {
+                        click = Some(Click::Scan(Target::Distro(name.clone())));
+                    }
+                });
+            }
+        });
         click
     }
 

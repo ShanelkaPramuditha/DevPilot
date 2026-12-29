@@ -798,7 +798,7 @@ fn a_distribution_can_be_explored_but_not_changed() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
     harness.run_steps(3);
     harness.get_by_label("Explore").click();
-    harness.run_steps(3);
+    wait_for(&mut harness, "Scan Ubuntu");
     // Scanning would start Debian.
     assert!(harness.query_by_label("Scan Debian").is_none());
     harness.get_by_label("Scan Ubuntu").click();
