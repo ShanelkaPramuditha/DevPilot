@@ -45,7 +45,7 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 | **Remote Access** | Follow three steps: an SSH server, access from your network, Tailscale |
 | **Dev Tools** | Choose Windows or a distribution at the top, then install, update or remove tools |
 | **SSH**, **SSH Keys** | Manage the hosts in your SSH config, your key pairs and ssh-agent |
-| **Docker** | See the containers of a distribution with their live CPU, memory, network and ports, read their logs, see what images and volumes take, and filter the lists, click a row to see its details and which containers use it, and remove stopped containers and unused images, volumes, networks and build cache, one or several at a time |
+| **Docker** | See what Docker takes on the disk of a distribution and how much of it can be freed. A tab each lists its containers by project, with their live CPU, memory and ports, and its images, volumes and networks. Read logs, filter the lists, click a row to see its details and which containers use it, and remove stopped containers and unused images, volumes, networks and build cache, one or several at a time |
 | **Settings** | Choose how DevPilot starts, minimizes, closes, looks and updates |
 
 ### Keyboard shortcuts

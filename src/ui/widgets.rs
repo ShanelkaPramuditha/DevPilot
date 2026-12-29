@@ -264,6 +264,141 @@ pub fn choose_inline<T: PartialEq + Clone>(ui: &mut Ui, title: &str, value: &mut
     *value != before
 }
 
+/// A choice without a title in view; `name` is what a screen reader says.
+pub fn choose_named<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    name: &str,
+    width: f32,
+    value: &mut T,
+    choices: &[(T, &str)],
+) -> bool {
+    let before = value.clone();
+    let list = choices_box(ui, name, width, value, choices);
+    list.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, name));
+    list.on_hover_text(name);
+    *value != before
+}
+
+/// One of several views of a page, with how many things it has.
+pub fn tab(ui: &mut Ui, text: &str, count: &str, selected: bool) -> Response {
+    let colors = theme::palette(ui);
+    let color = if selected { colors.text } else { colors.secondary };
+    let title = ui.painter().layout_no_wrap(text.into(), theme::semibold(15.0), color);
+    let count = ui.painter().layout_no_wrap(count.into(), FontId::proportional(12.0), colors.muted);
+    let gap = if count.size().x > 0.0 { 8.0 } else { 0.0 };
+    let size = vec2(title.size().x + gap + count.size().x + 28.0, 38.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Tab, true, selected, text));
+    let fill = match (selected, response.hovered()) {
+        (true, _) => colors.selected,
+        (false, true) => colors.hover,
+        (false, false) => Color32::TRANSPARENT,
+    };
+    ui.painter().rect_filled(rect, RADIUS, fill);
+    focus_ring(ui, rect, &response);
+    let (left, middle) = (rect.left() + 14.0, rect.center().y);
+    let after = left + title.size().x + gap;
+    ui.painter().galley(pos2(left, middle - title.size().y / 2.0), title, color);
+    ui.painter().galley(pos2(after, middle - count.size().y / 2.0), count, colors.muted);
+    response
+}
+
+/// A choice of a few short words, all in view.
+pub fn segments<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, choices: &[(T, &str)]) {
+    let colors = theme::palette(ui);
+    let frame = egui::Frame::new()
+        .fill(colors.background)
+        .stroke(Stroke::new(1.0, colors.stroke))
+        .corner_radius(RADIUS)
+        .inner_margin(2);
+    frame.show(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (choice, text) in choices {
+            let selected = value == choice;
+            let color = if selected { colors.text } else { colors.secondary };
+            let words = ui.painter().layout_no_wrap((*text).into(), FontId::proportional(14.0), color);
+            let (rect, response) = ui.allocate_exact_size(vec2(words.size().x + 24.0, 28.0), Sense::click());
+            response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, *text));
+            if selected || response.hovered() {
+                ui.painter().rect_filled(rect, 6.0, if selected { colors.selected } else { colors.hover });
+            }
+            focus_ring(ui, rect, &response);
+            ui.painter().galley(rect.center() - words.size() / 2.0, words, color);
+            if response.clicked() {
+                *value = choice.clone();
+            }
+        }
+    });
+}
+
+/// A field to search in what is shown, with a button to empty it. `name` is what a screen reader says.
+pub fn search_field(ui: &mut Ui, name: &str, hint: &str, width: f32, text: &mut String) {
+    let colors = theme::palette(ui);
+    let frame = egui::Frame::new()
+        .fill(colors.background)
+        .stroke(Stroke::new(1.0, colors.stroke))
+        .corner_radius(RADIUS)
+        .inner_margin(egui::Margin::symmetric(10, 0));
+    frame.show(ui, |ui| {
+        ui.set_width(width);
+        ui.set_height(32.0);
+        ui.label(RichText::new(icons::SEARCH).font(theme::icon(16.0)).color(colors.muted));
+        let clear = if text.is_empty() { 0.0 } else { 56.0 };
+        let room = (ui.available_width() - clear).max(40.0);
+        let field = egui::TextEdit::singleline(text)
+            .hint_text(hint)
+            .frame(egui::Frame::NONE)
+            .desired_width(room)
+            .min_size(vec2(0.0, 32.0))
+            .align(Align2::LEFT_CENTER);
+        let response = ui.add(field);
+        response.widget_info(|| {
+            let mut info = WidgetInfo::text_edit(true, "", text.as_str(), hint);
+            info.label = Some(name.into());
+            info
+        });
+        if !text.is_empty() {
+            let button = ui.add(Button::new("Clear").small().frame_when_inactive(false));
+            button
+                .widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Clear the {}", name.to_lowercase())));
+            if button.clicked() {
+                text.clear();
+            }
+        }
+    });
+}
+
+/// A picture that only looks like a button under the pointer, for a row of a table.
+pub fn quiet_button(ui: &mut Ui, icon: &str, name: &str, enabled: bool) -> bool {
+    let button = Button::new(RichText::new(icon).font(theme::icon(17.0))).frame_when_inactive(false);
+    let response = ui.add_enabled(enabled, button);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+    response.on_hover_text(name).on_disabled_hover_text(name).clicked()
+}
+
+/// A bar of parts that together fill it, each with its share and colour. `label` is what a screen reader says.
+pub fn parts_bar(ui: &mut Ui, label: &str, parts: &[(f64, Color32)]) {
+    const GAP: f32 = 3.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, label));
+    let parts: Vec<_> = parts.iter().filter(|(share, _)| *share > 0.0).collect();
+    let total: f64 = parts.iter().map(|(share, _)| share).sum();
+    if parts.is_empty() {
+        ui.painter().rect_filled(rect, 5.0, theme::palette(ui).track);
+        return;
+    }
+    // Also a small part can be seen.
+    let room = rect.width() - GAP * (parts.len() - 1) as f32;
+    let widths: Vec<f32> = parts.iter().map(|(share, _)| (room * (share / total) as f32).max(4.0)).collect();
+    let scale = room / widths.iter().sum::<f32>();
+    let mut left = rect.left();
+    for (width, (_, color)) in widths.iter().zip(parts) {
+        let part = Rect::from_min_size(pos2(left, rect.top()), vec2(width * scale, rect.height()));
+        ui.painter().rect_filled(part, 3.0, *color);
+        left = part.right() + GAP;
+    }
+}
+
 fn choices_box<T: PartialEq + Clone>(
     ui: &mut Ui,
     title: &str,
@@ -340,9 +475,34 @@ pub fn table_row(
     label: &str,
     columns: &[(&str, f32)],
     selected: bool,
+    cell: impl FnMut(&mut Ui, usize),
+) -> Response {
+    high_row(ui, label, columns, selected, ROW_HEIGHT, cell)
+}
+
+/// `table_row` with more air, and a line above it.
+pub fn lined_row(
+    ui: &mut Ui,
+    label: &str,
+    columns: &[(&str, f32)],
+    selected: bool,
+    cell: impl FnMut(&mut Ui, usize),
+) -> Response {
+    let line = Stroke::new(1.0, theme::palette(ui).stroke);
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 5.0), Sense::hover());
+    ui.painter().hline(area.x_range(), area.center().y, line);
+    high_row(ui, label, columns, selected, 40.0, cell)
+}
+
+fn high_row(
+    ui: &mut Ui,
+    label: &str,
+    columns: &[(&str, f32)],
+    selected: bool,
+    height: f32,
     mut cell: impl FnMut(&mut Ui, usize),
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     response.widget_info(|| WidgetInfo::selected(accesskit_role(), true, selected, label));
     if ui.is_rect_visible(rect) {
         fill_row(ui, rect, &response, selected);

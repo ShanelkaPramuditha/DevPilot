@@ -130,6 +130,9 @@ pub struct Container {
     pub networks: String,
     /// Names of volumes, and folders.
     pub mounts: Vec<String>,
+    /// Of Docker Compose; empty for one that was started by itself.
+    pub project: String,
+    service: String,
     /// Only while it runs.
     pub stats: Option<Stats>,
 }
@@ -152,8 +155,9 @@ pub struct Network {
 }
 
 /// What can be removed.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Thing {
+    #[default]
     Container,
     Image,
     Volume,
@@ -241,17 +245,31 @@ impl Container {
     pub fn has_ended(&self) -> bool {
         ["Exited", "Created", "Dead"].iter().any(|state| self.status.starts_with(state))
     }
+
+    /// Its service, when the name is the one Compose made up: "shop-db-1" is "db" in the project "shop".
+    fn service_name(&self) -> Option<String> {
+        let rest = self.name.strip_prefix(&self.project)?.strip_prefix(['-', '_'])?;
+        let number = rest.strip_prefix(&self.service)?.strip_prefix(['-', '_'])?;
+        let is_made_up = !self.service.is_empty() && number.parse::<u32>().is_ok();
+        is_made_up.then(|| if number == "1" { self.service.clone() } else { format!("{}-{number}", self.service) })
+    }
 }
 
 impl Docker {
     /// Whether no container has it, not even a stopped one, and it is not one of Docker's own.
     pub fn is_unused(&self, network: &Network) -> bool {
         const OWN: [&str; 5] = ["bridge", "host", "none", "docker_gwbridge", "ingress"];
-        network.scope == "local" && !OWN.contains(&network.name.as_str()) && !self.is_connected(network)
+        network.scope == "local"
+            && !OWN.contains(&network.name.as_str())
+            && self.users_of_network(&network.name).is_empty()
     }
 
-    pub fn is_connected(&self, network: &Network) -> bool {
-        self.containers.iter().any(|container| container.networks.split(',').any(|name| name == network.name))
+    /// The name without its project, unless another container would have the same one.
+    pub fn short_name(&self, container: &Container) -> String {
+        let short = |container: &Container| container.service_name().unwrap_or_else(|| container.name.clone());
+        let name = short(container);
+        let others = self.containers.iter().filter(|other| other.id != container.id);
+        if others.map(short).any(|other| other == name) { container.name.clone() } else { name }
     }
 
     /// The use of all cores together, 0 to 100.
@@ -265,10 +283,26 @@ impl Docker {
         self.stats().map(|stats| stats.memory).sum()
     }
 
-    /// The names of the containers that have a volume.
-    pub fn users_of(&self, volume: &str) -> Vec<&str> {
-        let users = self.containers.iter().filter(|c| c.mounts.iter().any(|mount| mount == volume));
-        users.map(|container| container.name.as_str()).collect()
+    /// The containers that have a volume, also stopped ones.
+    pub fn users_of_volume(&self, volume: &str) -> Vec<&Container> {
+        self.containers.iter().filter(|container| container.mounts.iter().any(|mount| mount == volume)).collect()
+    }
+
+    pub fn users_of_network(&self, network: &str) -> Vec<&Container> {
+        self.containers.iter().filter(|container| container.networks.split(',').any(|name| name == network)).collect()
+    }
+
+    /// Those whose image can be recognised: Docker lists it as it was written when the container was made.
+    pub fn users_of_image(&self, image: &Image) -> Vec<&Container> {
+        let digest = |id: &str| id.trim_start_matches("sha256:").to_string();
+        let is_it = |written: &str| {
+            let has_tag = written.rsplit('/').next().is_some_and(|name| name.contains(':'));
+            let is_id = written.len() >= 6 && digest(written).bytes().all(|b| b.is_ascii_hexdigit());
+            written == image.name
+                || !has_tag && format!("{written}:latest") == image.name
+                || is_id && digest(&image.id).starts_with(&digest(written))
+        };
+        self.containers.iter().filter(|container| is_it(&container.image)).collect()
     }
 
     fn stats(&self) -> impl Iterator<Item = &Stats> {
@@ -441,6 +475,12 @@ fn parse(output: &str) -> Docker {
 
 fn container(value: &Value) -> Container {
     let status = text(value, "Status");
+    let labels = text(value, "Labels");
+    // A value can have commas as well, but none of these two has.
+    let label = |name: &str| {
+        let mut parts = labels.split(',').filter_map(|part| part.strip_prefix("com.docker.compose."));
+        parts.find_map(|part| part.strip_prefix(name)?.strip_prefix('=')).unwrap_or_default().to_string()
+    };
     Container {
         id: text(value, "ID"),
         name: text(value, "Names"),
@@ -452,6 +492,8 @@ fn container(value: &Value) -> Container {
         ports: text(value, "Ports"),
         networks: text(value, "Networks"),
         mounts: text(value, "Mounts").split(',').filter(|mount| !mount.is_empty()).map(String::from).collect(),
+        project: label("project"),
+        service: label("service"),
         stats: None,
     }
 }
