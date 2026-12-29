@@ -1,11 +1,14 @@
 //! Copies and backups of distributions, and changes to their disks.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{Distro, Wsl};
 use crate::core::format;
 use crate::core::ini::Ini;
+use crate::core::progress::{Progress, part};
 use crate::platform;
 
 /// What `Wsl::clone_distro` does: worked out first, so the user can be told where the copy goes.
@@ -81,7 +84,40 @@ fn with_folder(folder: &Path, task: impl FnOnce() -> Result<(), String>) -> Resu
     result
 }
 
+/// Does something that writes a file, and shows how much of it is written. The size of the finished
+/// file is only known for a disk image.
+fn while_writing<T>(file: &Path, total: Option<u64>, progress: &Progress, task: impl FnOnce() -> T) -> T {
+    let (finished, wait) = channel::<()>();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            while wait.recv_timeout(Duration::from_millis(500)) == Err(RecvTimeoutError::Timeout) {
+                let written = std::fs::metadata(file).map_or(0, |file| file.len());
+                if written == 0 {
+                    continue;
+                }
+                let size = format::size(Some(written));
+                match total {
+                    Some(total) => {
+                        let text = format!("{size} of {} written", format::size(Some(total)));
+                        progress.set(text, part(written, total));
+                    }
+                    None => progress.set(format!("{size} written"), None),
+                }
+            }
+        });
+        let result = task();
+        drop(finished);
+        result
+    })
+}
+
 impl Wsl {
+    /// Exports a distribution and shows how much is written.
+    pub fn export_with_progress(&self, original: &Distro, file: &Path, progress: &Progress) -> Result<(), String> {
+        let total = if is_disk_image(file) { copy_size(original) } else { None };
+        while_writing(file, total, progress, || self.export(&original.name, file))
+    }
+
     pub fn export(&self, distro: &str, file: &Path) -> Result<(), String> {
         let args = ["--export", distro, text(file)?, "--vhd"];
         self.command(if is_disk_image(file) { &args } else { &args[..3] })
@@ -94,14 +130,17 @@ impl Wsl {
 
     /// Copies a distribution: exports it to a temporary file and imports that. The copy logs in as
     /// the same user. WSL 2 distributions are copied as a disk image, which is faster.
-    pub fn clone_distro(&self, original: &Distro, plan: &ClonePlan) -> Result<(), String> {
+    pub fn clone_distro(&self, original: &Distro, plan: &ClonePlan, progress: &Progress) -> Result<(), String> {
         // Imported distributions log in as root unless wsl.conf says otherwise.
         let user = self.login_name(&original.name);
         let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_nanos());
         let extension = if original.version == 2 { "vhdx" } else { "tar" };
         let file = std::env::temp_dir().join(format!("devpilot-clone-{time:x}.{extension}"));
 
-        let copied = self.export(&original.name, &file).and_then(|()| self.import(&plan.name, &plan.location, &file));
+        let copied = self.export_with_progress(original, &file, progress).and_then(|()| {
+            progress.set("The copy is written. WSL is adding it now.", None);
+            self.import(&plan.name, &plan.location, &file)
+        });
         let _ = std::fs::remove_file(&file);
         copied?;
 

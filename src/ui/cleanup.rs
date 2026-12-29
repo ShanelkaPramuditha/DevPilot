@@ -7,6 +7,7 @@ use super::{App, Dialog, icons, theme, widgets};
 use crate::cleanup::windows::{self, Folders};
 use crate::cleanup::{Cleaned, Found, LARGEST, linux};
 use crate::core::format;
+use crate::core::progress::Progress;
 use crate::platform;
 use crate::wsl::{Distro, Wsl};
 
@@ -25,17 +26,17 @@ impl Place {
         }
     }
 
-    fn find(&self, wsl: &Wsl) -> Result<Vec<Found>, String> {
+    fn find(&self, wsl: &Wsl, progress: &Progress) -> Result<Vec<Found>, String> {
         match self {
-            Place::Windows => Ok(windows::find(&Folders::of_user())),
-            Place::Distro(name) => linux::find(wsl, name),
+            Place::Windows => Ok(windows::find(&Folders::of_user(), progress)),
+            Place::Distro(name) => linux::find(wsl, name, progress),
         }
     }
 
-    fn clean(&self, wsl: &Wsl, chosen: &[Found]) -> Result<Cleaned, String> {
+    fn clean(&self, wsl: &Wsl, chosen: &[Found], progress: &Progress) -> Result<Cleaned, String> {
         match self {
-            Place::Windows => Ok(windows::clean(&Folders::of_user(), chosen)),
-            Place::Distro(name) => linux::clean(wsl, name, chosen),
+            Place::Windows => Ok(windows::clean(&Folders::of_user(), chosen, progress)),
+            Place::Distro(name) => linux::clean(wsl, name, chosen, progress),
         }
     }
 }
@@ -55,8 +56,8 @@ impl CleanUpDialog {
         let has_disk = place != Place::Windows && app.distros().iter().any(shrinks);
         let busy = format!("Looking for files to clean up in {}...", place.name());
         app.dialog = Some(Dialog::CleanUp(Self { place: place.clone(), found: None, can_shrink: false, open: None }));
-        let find = move |wsl: &Wsl| Ok((place.find(wsl)?, has_disk && wsl.can_shrink()));
-        app.operate(ctx, &busy, find, |app, _, (found, can_shrink)| {
+        let find = move |wsl: &Wsl, progress: &Progress| Ok((place.find(wsl, progress)?, has_disk && wsl.can_shrink()));
+        app.operate_showing(ctx, &busy, find, |app, _, (found, can_shrink)| {
             if let Some(Dialog::CleanUp(dialog)) = &mut app.dialog {
                 dialog.found = Some(found.into_iter().map(|found| (found.clone(), found.kind.safe)).collect());
                 dialog.can_shrink = can_shrink;
@@ -105,14 +106,11 @@ impl CleanUpDialog {
 
     fn list(&mut self, ui: &mut Ui, app: &mut App, idle: bool) {
         let Some(found) = &mut self.found else {
-            ui.horizontal(|ui| {
-                if idle {
-                    ui.weak("It could not be read what can be cleaned up.");
-                } else {
-                    ui.spinner();
-                    ui.label("Looking for caches and old files. This can take a minute...");
-                }
-            });
+            if idle {
+                ui.weak("It could not be read what can be cleaned up.");
+            } else {
+                app.show_work(ui);
+            }
             return;
         };
         if found.is_empty() {
@@ -178,8 +176,8 @@ impl App {
     fn clean_up(&mut self, ctx: &egui::Context, place: Place, chosen: Vec<Found>, shrink: bool) {
         let name = place.name().to_string();
         let busy = format!("Cleaning up {name}... this can take a few minutes.");
-        let task = move |wsl: &Wsl| place.clean(wsl, &chosen);
-        self.operate(ctx, &busy, task, move |app, ctx, cleaned| {
+        let task = move |wsl: &Wsl, progress: &Progress| place.clean(wsl, &chosen, progress);
+        self.operate_showing(ctx, &busy, task, move |app, ctx, cleaned| {
             app.status = describe(&name, &cleaned);
             if !cleaned.problems.is_empty() {
                 app.inform("Not everything could be deleted", &cleaned.problems.join("\n"));

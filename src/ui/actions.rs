@@ -11,6 +11,7 @@ use super::icons;
 use super::mounts::MountsDialog;
 use super::settings::SettingsDialog;
 use super::{App, Dialog, Message};
+use crate::core::progress::Progress;
 use crate::platform;
 use crate::wsl::{Distro, Wsl};
 
@@ -309,6 +310,20 @@ impl App {
     ) {
         let keep = self.settings.keep_running.clone();
         self.change(ctx, busy, done, move |wsl| wsl.keeping(Some(&name), &keep, |wsl| task(wsl, &name)));
+    }
+
+    /// The same for a command that tells how far it is.
+    pub(super) fn change_stopped_showing(
+        &mut self,
+        ctx: &egui::Context,
+        name: String,
+        busy: &str,
+        done: String,
+        task: impl FnOnce(&Wsl, &Progress) -> Result<(), String> + Send + 'static,
+    ) {
+        let keep = self.settings.keep_running.clone();
+        let task = move |wsl: &Wsl, progress: &Progress| wsl.keeping(Some(&name), &keep, |wsl| task(wsl, progress));
+        self.operate_showing(ctx, busy, task, |app, _, ()| app.status = done);
     }
 
     /// Follows a window that was opened: the distribution starts with it, and may stop or be new

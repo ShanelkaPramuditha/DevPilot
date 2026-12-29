@@ -4,6 +4,7 @@ mod support;
 
 use std::path::Path;
 
+use devpilot::core::progress::Progress;
 use devpilot::wsl::copies::{ClonePlan, copy_size, shortage};
 use devpilot::wsl::{Distro, names};
 use support::{failed, ok, wsl};
@@ -54,7 +55,7 @@ fn a_clone_logs_in_as_the_same_user() {
         }
         _ => ok(""),
     });
-    wsl.clone_distro(&original, &plan).unwrap();
+    wsl.clone_distro(&original, &plan, &Progress::default()).unwrap();
 
     let calls = calls.lock().unwrap();
     let export = calls.iter().find(|call| call.starts_with("--export Ubuntu ")).unwrap();
@@ -68,7 +69,7 @@ fn a_clone_logs_in_as_the_same_user() {
 fn a_failed_export_is_not_imported() {
     let (original, plan, _) = plan("never");
     let (wsl, calls) = wsl(|args, _| if args[0] == "--export" { failed("disk full") } else { ok("root") });
-    assert_eq!(wsl.clone_distro(&original, &plan).unwrap_err(), "disk full");
+    assert_eq!(wsl.clone_distro(&original, &plan, &Progress::default()).unwrap_err(), "disk full");
     assert!(!calls.lock().unwrap().iter().any(|call| call.starts_with("--import")));
 }
 
@@ -145,4 +146,31 @@ fn a_copy_needs_the_whole_length_of_a_sparse_disk() {
     assert_eq!(copy_size(&distro), Some(1 << 30));
     std::fs::remove_file(file).unwrap();
     assert_eq!(copy_size(&Distro::default()), None);
+}
+
+#[test]
+fn an_export_shows_how_much_is_written() {
+    let folder = std::env::temp_dir().join(format!("devpilot-export-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let disk = folder.join("ext4.vhdx");
+    std::fs::write(&disk, vec![0; 4 << 20]).unwrap();
+    let original = Distro { name: "Ubuntu".into(), version: 2, disk_file: Some(disk), ..Default::default() };
+
+    // An archive has another size than the disk, so there is no telling how much is left.
+    for (name, text, done) in [("copy.vhdx", "1 MB of 4 MB written", Some(0.25)), ("copy.tar", "1 MB written", None)] {
+        let progress = Progress::default();
+        let (file, shown) = (folder.join(name), progress.clone());
+        let to = file.clone();
+        let (wsl, _) = wsl(move |_, _| {
+            std::fs::write(&to, vec![0; 1 << 20]).unwrap();
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while shown.step().text.is_empty() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            ok("")
+        });
+        wsl.export_with_progress(&original, &file, &progress).unwrap();
+        assert_eq!((progress.step().text.as_str(), progress.step().done), (text, done));
+    }
+    std::fs::remove_dir_all(folder).unwrap();
 }

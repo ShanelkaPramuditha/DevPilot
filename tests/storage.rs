@@ -5,6 +5,7 @@ mod support;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use devpilot::core::progress::Progress;
 use devpilot::platform::Storage;
 use devpilot::wsl::storage::{ShrinkError, docker_disk};
 use devpilot::wsl::{Output, Wsl};
@@ -67,7 +68,7 @@ fn shows_what_can_come_back_without_starting_anything() {
 fn the_distribution_is_stopped_shrunk_and_started_again_when_it_is_kept_running() {
     for (keep, last) in [("Ubuntu", "--distribution Ubuntu --exec sleep infinity"), ("Debian", "")] {
         let (wsl, calls) = disks(VERSION, |_| ok(""));
-        assert_eq!(wsl.shrink("Ubuntu", false, &[keep.into()]), Ok(40 * GB));
+        assert_eq!(wsl.shrink("Ubuntu", false, &[keep.into()], &Progress::default()), Ok(40 * GB));
         let calls = calls.lock().unwrap();
         let changes: Vec<_> = calls.iter().filter(|c| !c.starts_with("--list") && *c != "--version").collect();
         let expected = ["--terminate Ubuntu", "--manage Ubuntu --compact", last];
@@ -80,7 +81,7 @@ fn an_older_wsl_stops_nothing() {
     for version in ["WSL version: 2.7.0.0\n", ""] {
         let (wsl, calls) = disks(version, |_| ok(""));
         assert!(!wsl.disks().unwrap().can_shrink);
-        assert_eq!(wsl.shrink("Ubuntu", false, &[]), Err(ShrinkError::TooOld));
+        assert_eq!(wsl.shrink("Ubuntu", false, &[], &Progress::default()), Err(ShrinkError::TooOld));
         assert!(!calls.lock().unwrap().iter().any(|call| call.starts_with("--terminate")));
     }
 }
@@ -90,19 +91,22 @@ fn a_disk_in_use_can_be_shrunk_after_shutting_down() {
     let in_use = "Die Datei wird verwendet.\nError code: Wsl/Service/ERROR_SHARING_VIOLATION";
     let (wsl, calls) = disks(VERSION, move |tries| if tries == 0 { failed(in_use) } else { ok("") });
     let keep = ["Ubuntu".to_string()];
-    assert_eq!(wsl.shrink("Ubuntu", false, &keep), Err(ShrinkError::InUse));
+    assert_eq!(wsl.shrink("Ubuntu", false, &keep, &Progress::default()), Err(ShrinkError::InUse));
     // It is kept running also when shrinking failed.
     assert!(calls.lock().unwrap().iter().any(|call| call.ends_with("sleep infinity")));
     assert!(!calls.lock().unwrap().iter().any(|call| call == "--shutdown"));
 
-    assert_eq!(wsl.shrink("Ubuntu", true, &keep), Ok(40 * GB));
+    assert_eq!(wsl.shrink("Ubuntu", true, &keep, &Progress::default()), Ok(40 * GB));
     assert!(calls.lock().unwrap().iter().any(|call| call == "--shutdown"));
 }
 
 #[test]
 fn another_error_is_shown_as_wsl_says_it() {
     let (wsl, _) = disks(VERSION, |_| failed("The disk is damaged."));
-    assert_eq!(wsl.shrink("Ubuntu", false, &[]), Err(ShrinkError::Failed("The disk is damaged.".into())));
+    assert_eq!(
+        wsl.shrink("Ubuntu", false, &[], &Progress::default()),
+        Err(ShrinkError::Failed("The disk is damaged.".into()))
+    );
 }
 
 #[test]

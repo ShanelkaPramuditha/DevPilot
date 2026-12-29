@@ -928,3 +928,31 @@ fn a_restarted_distribution_starts_also_when_another_one_does_not() {
     assert!(called(&calls, "--distribution Debian --exec sleep infinity"));
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn a_running_task_shows_how_far_it_is() {
+    let go_on = Arc::new(AtomicBool::new(false));
+    let waits = go_on.clone();
+    let (mut harness, _) = app(move |args, _| match args {
+        ["--version"] => ok("WSL version: 3.0.1.0\n"),
+        ["--list", ..] => ok(LIST),
+        _ if args.contains(&"measure") && args.contains(&"root") => ok("now packages\nnow logs\n"),
+        _ if args.contains(&"measure") => {
+            while !waits.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            ok("")
+        }
+        _ => ok(""),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num4);
+    wait_for(&mut harness, "Clean up Ubuntu");
+    harness.get_by_label("Clean up Ubuntu").click();
+    wait(&mut harness, "the step", |h| h.query_by_label_contains("Looking at: Old logs").is_some());
+    assert!(harness.query_by_label_contains("%").is_some());
+    assert!(harness.query_by_label("Looking for files to clean up in Ubuntu...").is_some());
+    go_on.store(true, Ordering::Relaxed);
+    wait_for(&mut harness, "There is nothing worth cleaning up.");
+    assert!(harness.query_by_label_contains("Looking at").is_none());
+}

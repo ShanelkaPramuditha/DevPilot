@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, ScrollArea, TextEdit, Ui};
 
 use super::{App, Dialog, theme, widgets};
+use crate::core::progress::Progress;
 use crate::platform::{self, FileType, Pick};
 use crate::wsl::copies::ClonePlan;
-use crate::wsl::{Distro, names};
+use crate::wsl::{Distro, Wsl, names};
 
 const ARCHIVE: FileType = ("Tar archive", &["tar"]);
 const DISK: FileType = ("Virtual disk or tar archive", &["vhdx", "tar"]);
@@ -50,10 +51,11 @@ impl CloneForm {
         }
 
         let original = self.original;
+        let name = original.name.clone();
         let busy = format!("Cloning {} as {}... this can take several minutes.", original.name, plan.name);
         let done = format!("{} is a copy of {}", plan.name, original.name);
-        let name = original.name.clone();
-        app.change_stopped(ctx, name, busy, done, move |wsl, _| wsl.clone_distro(&original, &plan));
+        let copy = move |wsl: &Wsl, progress: &Progress| wsl.clone_distro(&original, &plan, progress);
+        app.change_stopped_showing(ctx, name, &busy, done, copy);
         None
     }
 }
@@ -132,7 +134,10 @@ impl App {
             let export = move |app: &mut App, ctx: &egui::Context| {
                 let done = format!("{distro} was exported to {}", file.display());
                 let busy = format!("Exporting {distro}... this can take several minutes.");
-                app.change_stopped(ctx, distro, busy, done, move |wsl, distro| wsl.export(distro, &file));
+                let original = app.distros().iter().find(|d| d.name == distro).cloned();
+                let original = original.unwrap_or_else(|| Distro { name: distro.clone(), ..Default::default() });
+                let copy = move |wsl: &Wsl, progress: &Progress| wsl.export_with_progress(&original, &file, progress);
+                app.change_stopped_showing(ctx, distro, &busy, done, copy);
             };
             if is_running {
                 let text = "It will be stopped while it is exported. Programs running in it will be closed.";

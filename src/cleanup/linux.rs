@@ -1,7 +1,10 @@
 //! Cleaning up inside a distribution. Its own files are cleaned as root, those in the home folder as
 //! the user they belong to.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::{Cleaned, DOWNLOADS, Found, Kind, WORTH_SHOWING};
+use crate::core::progress::{Progress, part};
 use crate::wsl::Wsl;
 
 static SYSTEM: &[Kind] = &[
@@ -75,7 +78,7 @@ static USER: &[Kind] = &[
 ];
 
 /// $1 is "measure" or "clean", the others are what to look at. Prints "found <id> <kilobytes>",
-/// "docker <type>|<size>" and "failed <id> <why>". What is found is also listed: "folder <id> <path>" is
+/// "docker <type>|<size>" and "failed <id> <why>", after "now <id>". What is found is also listed: "folder <id> <path>" is
 /// emptied, "item <id> <kilobytes> <path>" is one of the largest things in it, and "image <size>|<name>"
 /// is an unused Docker image.
 const SCRIPT: &str = r#"
@@ -168,6 +171,7 @@ clean() {
 task=$1
 shift
 for id; do
+    echo "now $id"
     if [ "$task" = clean ]; then
         error=$(clean "$id" 2>&1 >/dev/null) || echo "failed $id $(printf '%s' "$error" | tail -n 1)"
     else
@@ -176,6 +180,9 @@ for id; do
 done
 exit 0
 "#;
+
+/// How the lines begin that the script writes for `parse` and `run`.
+const REPORTS: [&str; 7] = ["now ", "found ", "folder ", "item ", "docker ", "image ", "failed "];
 
 /// The script reads nothing from the pipe it comes from.
 pub fn script() -> String {
@@ -188,18 +195,29 @@ pub fn kinds() -> [&'static [Kind]; 2] {
 }
 
 /// Finds what can be cleaned up, the largest first. This starts the distribution.
-pub fn find(wsl: &Wsl, distro: &str) -> Result<Vec<Found>, String> {
+pub fn find(wsl: &Wsl, distro: &str, progress: &Progress) -> Result<Vec<Found>, String> {
     let mut found = Vec::new();
+    let total = SYSTEM.len() + USER.len();
+    let looked = AtomicUsize::new(0);
+    let on_kind = |kind: &Kind| {
+        let before = looked.fetch_add(1, Ordering::Relaxed);
+        progress.set(format!("Looking at: {}", kind.title), part(before as u64, total as u64));
+    };
     for kinds in kinds() {
-        found.extend(measure(wsl, distro, kinds)?);
+        found.extend(measure(wsl, distro, kinds, &on_kind)?);
     }
     found.retain(|found| found.bytes >= WORTH_SHOWING);
     found.sort_by_key(|found| std::cmp::Reverse(found.bytes));
     Ok(found)
 }
 
-fn measure(wsl: &Wsl, distro: &str, kinds: &'static [Kind]) -> Result<Vec<Found>, String> {
-    let output = run(wsl, distro, kinds, "measure", kinds.iter().map(|kind| kind.id))?;
+fn measure(
+    wsl: &Wsl,
+    distro: &str,
+    kinds: &'static [Kind],
+    on_kind: &(dyn Fn(&Kind) + Sync),
+) -> Result<Vec<Found>, String> {
+    let output = run(wsl, distro, kinds, "measure", kinds.iter().map(|kind| kind.id), on_kind)?;
     Ok(parse(&output, kinds))
 }
 
@@ -209,26 +227,48 @@ fn run<'a>(
     kinds: &[Kind],
     task: &'a str,
     ids: impl Iterator<Item = &'a str>,
+    on_kind: &(dyn Fn(&Kind) + Sync),
 ) -> Result<String, String> {
     let args: Vec<&str> = std::iter::once(task).chain(ids).collect();
-    wsl.long_script(distro, kinds.as_ptr() == SYSTEM.as_ptr(), &script(), &args)
+    // The script says which kind it comes to.
+    let on_line = |line: &str| {
+        let id = line.strip_prefix("now ");
+        if let Some(kind) = id.and_then(|id| kinds.iter().find(|kind| kind.id == id)) {
+            on_kind(kind);
+        }
+    };
+    wsl.long_script(distro, kinds.as_ptr() == SYSTEM.as_ptr(), &script(), &args, &on_line).map_err(|error| {
+        // What the script reported before it failed is not for the user.
+        let is_report = |line: &&str| REPORTS.iter().any(|word| line.starts_with(word));
+        let error: Vec<&str> = error.lines().filter(|line| !is_report(line)).collect();
+        if error.is_empty() { format!("The cleanup of {distro} stopped before it was done.") } else { error.join("\n") }
+    })
 }
 
 /// Deletes what was found and measures again how much that freed.
-pub fn clean(wsl: &Wsl, distro: &str, chosen: &[Found]) -> Result<Cleaned, String> {
+pub fn clean(wsl: &Wsl, distro: &str, chosen: &[Found], progress: &Progress) -> Result<Cleaned, String> {
     let mut cleaned = Cleaned::default();
+    let total = chosen.iter().map(|found| found.bytes).sum();
+    let mut before = 0;
     for kinds in kinds() {
         let chosen: Vec<&Found> = chosen.iter().filter(|c| kinds.iter().any(|kind| kind.id == c.kind.id)).collect();
         if chosen.is_empty() {
             continue;
         }
-        let output = run(wsl, distro, kinds, "clean", chosen.iter().map(|found| found.kind.id))?;
+        let on_kind = |kind: &Kind| {
+            let earlier = chosen.iter().take_while(|found| found.kind.id != kind.id);
+            let done = before + earlier.map(|found| found.bytes).sum::<u64>();
+            progress.set(format!("Deleting: {}", kind.title), part(done, total));
+        };
+        let output = run(wsl, distro, kinds, "clean", chosen.iter().map(|found| found.kind.id), &on_kind)?;
+        before += chosen.iter().map(|found| found.bytes).sum::<u64>();
+        progress.set("Checking how much was freed", part(before, total));
         for line in output.lines().filter_map(|line| line.strip_prefix("failed ")) {
             let (id, why) = line.split_once(' ').unwrap_or((line, ""));
             let title = kinds.iter().find(|kind| kind.id == id).map_or(id, |kind| kind.title);
             cleaned.problems.push(format!("{title}: {why}"));
         }
-        let left = measure(wsl, distro, kinds)?;
+        let left = measure(wsl, distro, kinds, &|_| {})?;
         for before in chosen {
             let after = left.iter().find(|after| after.kind.id == before.kind.id).map_or(0, |after| after.bytes);
             cleaned.freed += before.bytes.saturating_sub(after);

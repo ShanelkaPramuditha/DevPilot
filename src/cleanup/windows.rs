@@ -3,10 +3,12 @@
 use std::fs::{self, DirEntry};
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
 use super::{Cleaned, DOWNLOADS, Found, Kind, WORTH_SHOWING};
+use crate::core::progress::{Progress, part};
 use crate::explore::is_within;
 use crate::platform;
 
@@ -116,26 +118,16 @@ impl Folders {
 }
 
 /// Finds what can be cleaned up, the largest first.
-pub fn find(folders: &Folders) -> Vec<Found> {
+pub fn find(folders: &Folders, progress: &Progress) -> Vec<Found> {
+    let looked = AtomicUsize::new(0);
+    let looked = &looked;
+    progress.set("Looking at the folders", Some(0.0));
     let mut found: Vec<Found> = thread::scope(|scope| {
         let measure = |kind: &'static Kind| {
             scope.spawn(move || {
-                let mut found = Found::new(kind);
-                if kind.id == RECYCLE_BIN {
-                    found.bytes = platform::recycle_bin_size().unwrap_or(0);
-                    return found;
-                }
-                let before = oldest(kind.id);
-                for folder in folders.of(kind.id) {
-                    for entry in entries(&folder) {
-                        let path = entry.0.path().to_string_lossy().into_owned();
-                        let size = size(entry, before);
-                        found.bytes += size;
-                        found.largest.push((path, size));
-                    }
-                    found.folders.push(folder.to_string_lossy().into_owned());
-                }
-                found.sort();
+                let found = look(folders, kind);
+                let count = looked.fetch_add(1, Ordering::Relaxed) + 1;
+                progress.set("Looking at the folders", part(count as u64, KINDS.len() as u64));
                 found
             })
         };
@@ -147,10 +139,38 @@ pub fn find(folders: &Folders) -> Vec<Found> {
     found
 }
 
+fn look(folders: &Folders, kind: &'static Kind) -> Found {
+    let mut found = Found::new(kind);
+    if kind.id == RECYCLE_BIN {
+        found.bytes = platform::recycle_bin_size().unwrap_or(0);
+        return found;
+    }
+    let before = oldest(kind.id);
+    for folder in folders.of(kind.id) {
+        for entry in entries(&folder) {
+            let path = entry.0.path().to_string_lossy().into_owned();
+            let size = size(entry, before);
+            found.bytes += size;
+            found.largest.push((path, size));
+        }
+        found.folders.push(folder.to_string_lossy().into_owned());
+    }
+    found.sort();
+    found
+}
+
 /// Deletes what was found. Files in use are left alone.
-pub fn clean(folders: &Folders, chosen: &[Found]) -> Cleaned {
+pub fn clean(folders: &Folders, chosen: &[Found], progress: &Progress) -> Cleaned {
     let mut cleaned = Cleaned::default();
+    let total = chosen.iter().map(|found| found.bytes).sum();
+    let mut before = 0;
     for found in chosen {
+        let text = format!("Deleting: {}", found.kind.title);
+        let (start, freed) = (before, cleaned.freed);
+        // What could not be deleted counts as done after its kind.
+        let show = |now: u64| progress.set(&*text, part(start + (now - freed).min(found.bytes), total));
+        show(freed);
+        before += found.bytes;
         if found.kind.id == RECYCLE_BIN {
             match platform::empty_recycle_bin() {
                 Ok(()) => cleaned.freed += found.bytes,
@@ -159,7 +179,7 @@ pub fn clean(folders: &Folders, chosen: &[Found]) -> Cleaned {
             continue;
         }
         for folder in folders.of(found.kind.id) {
-            empty(&folder, oldest(found.kind.id), &mut cleaned);
+            empty(&folder, oldest(found.kind.id), &mut cleaned, &show);
         }
     }
     cleaned
@@ -195,11 +215,12 @@ fn size((entry, metadata): (DirEntry, fs::Metadata), before: Option<SystemTime>)
     }
 }
 
-fn empty(folder: &Path, before: Option<SystemTime>, cleaned: &mut Cleaned) {
+/// Calls `show` with the bytes that were freed so far.
+fn empty(folder: &Path, before: Option<SystemTime>, cleaned: &mut Cleaned, show: &dyn Fn(u64)) {
     for (entry, metadata) in entries(folder) {
         let path = entry.path();
         if metadata.is_dir() {
-            empty(&path, before, cleaned);
+            empty(&path, before, cleaned, show);
             // Fails when something is left in it, which is right.
             if is_old(&metadata, before) {
                 let _ = fs::remove_dir(&path);
@@ -207,7 +228,10 @@ fn empty(folder: &Path, before: Option<SystemTime>, cleaned: &mut Cleaned) {
         } else if is_old(&metadata, before) {
             let size = platform::space_of(&path, &metadata);
             match remove(&path, &metadata) {
-                Ok(()) => cleaned.freed += size,
+                Ok(()) => {
+                    cleaned.freed += size;
+                    show(cleaned.freed);
+                }
                 Err(_) => cleaned.skipped += 1,
             }
         }

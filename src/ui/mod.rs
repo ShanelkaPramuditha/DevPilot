@@ -32,6 +32,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, Key, KeyboardShortcut, Label, Margin, Modifiers, RichText, Sense, Ui, vec2};
 
+use crate::core::format;
+use crate::core::progress::Progress;
 use crate::platform::{self, InstallKind, Pick, Tray, TrayEvent};
 use crate::preferences::Preferences;
 use crate::updates::Release;
@@ -248,6 +250,9 @@ pub struct App {
     notice: Option<(String, String)>,
     /// What is running now; other actions wait until it is done.
     busy: Option<String>,
+    /// How far it is, and since when it runs.
+    progress: Progress,
+    busy_since: Instant,
     status: String,
     /// The status that is shown, and since when.
     toast: (String, Instant),
@@ -304,6 +309,8 @@ impl App {
             error: None,
             notice: None,
             busy: None,
+            progress: Progress::default(),
+            busy_since: Instant::now(),
             status: String::new(),
             toast: (String::new(), Instant::now()),
         }
@@ -382,6 +389,17 @@ impl App {
         task: impl FnOnce(&Wsl) -> Result<T, String> + Send + 'static,
         done: impl FnOnce(&mut App, &egui::Context, T) + Send + 'static,
     ) {
+        self.operate_showing(ctx, busy, |wsl, _| task(wsl), done);
+    }
+
+    /// The same for a task that tells how far it is.
+    fn operate_showing<T: Send + 'static>(
+        &mut self,
+        ctx: &egui::Context,
+        busy: &str,
+        task: impl FnOnce(&Wsl, &Progress) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&mut App, &egui::Context, T) + Send + 'static,
+    ) {
         if let Some(running) = &self.busy {
             let text = format!("DevPilot is still working on this:\n\n{running}\n\nPlease try again when it is done.");
             return self.inform("One thing at a time", &text);
@@ -390,8 +408,10 @@ impl App {
         self.busy = Some(busy.into());
         self.status.clear();
         let started = Instant::now();
+        let progress = Progress::default();
+        (self.progress, self.busy_since) = (progress.clone(), started);
         self.work(ctx, move |wsl| {
-            let result = task(wsl);
+            let result = task(wsl, &progress);
             Message::Then(Box::new(move |app, ctx| {
                 app.busy = None;
                 match result {
@@ -710,6 +730,32 @@ impl App {
         });
     }
 
+    /// The task that runs, what it does now, how far it is and how long it takes already.
+    fn show_work(&self, ui: &mut Ui) {
+        let step = self.progress.step();
+        ui.horizontal(|ui| {
+            ui.add(egui::Spinner::new().size(18.0).color(theme::palette(ui).accent));
+            ui.vertical(|ui| {
+                ui.add(Label::new(self.busy.as_deref().unwrap_or_default()).wrap());
+                if let Some(done) = step.done {
+                    ui.scope(|ui| {
+                        ui.set_max_width(360.0);
+                        widgets::meter(ui, f64::from(done) * 100.0, theme::palette(ui).accent);
+                    });
+                }
+                let elapsed = self.busy_since.elapsed();
+                let percent = step.done.map(|done| format!("{}%", (done * 100.0) as u32));
+                let time = (elapsed >= Duration::from_secs(3)).then(|| format::elapsed(elapsed));
+                let parts = [Some(step.text).filter(|text| !text.is_empty()), percent, time];
+                let details = parts.into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
+                if !details.is_empty() {
+                    ui.weak(details);
+                }
+            });
+        });
+        ui.ctx().request_repaint_after(Duration::from_millis(250));
+    }
+
     /// What is running now or was just done, over the lower edge of the window.
     fn show_toast(&mut self, ctx: &egui::Context) {
         if self.toast.0 != self.status {
@@ -720,7 +766,9 @@ impl App {
             self.status.clear();
         }
         let testing = self.ssh.testing();
-        let working = self.busy.as_ref().or(testing.as_ref()).filter(|_| self.status.is_empty());
+        // The Clean Up dialog shows by itself how far it is.
+        let in_dialog = matches!(self.dialog, Some(Dialog::CleanUp(_)));
+        let working = self.busy.as_ref().filter(|_| !in_dialog).or(testing.as_ref()).filter(|_| self.status.is_empty());
         let text = match working {
             Some(working) => working,
             None if self.status.is_empty() => return,
@@ -735,6 +783,9 @@ impl App {
             let colors = theme::palette(ui);
             egui::Frame::popup(ui.style()).corner_radius(12).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
                 ui.set_max_width(560.0);
+                if self.busy.is_some() && working == self.busy.as_ref() {
+                    return self.show_work(ui);
+                }
                 ui.horizontal(|ui| {
                     if working.is_some() {
                         ui.add(egui::Spinner::new().size(18.0).color(colors.accent));

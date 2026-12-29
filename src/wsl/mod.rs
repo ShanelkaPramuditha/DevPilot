@@ -12,7 +12,9 @@ pub mod usage;
 pub mod version;
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -86,6 +88,8 @@ pub struct Distro {
 
 /// How long a script may take that only looks something up.
 const SHORT: Duration = Duration::from_secs(60);
+/// How long a script that reads or deletes many files can take.
+const LONG: Duration = Duration::from_secs(30 * 60);
 
 /// The commands DevPilot gives to wsl.exe. They block, so call them from a worker thread.
 pub struct Wsl {
@@ -221,15 +225,48 @@ impl Wsl {
         self.shell(&all, script, SHORT)
     }
 
-    /// Runs a shell script that has to read or delete many files, as root or as the user.
-    pub fn long_script(&self, distro: &str, as_root: bool, script: &str, args: &[&str]) -> Result<String, String> {
+    /// Runs a shell script that has to read or delete many files, as root or as the user. Each line is
+    /// also handed over as it is written.
+    pub fn long_script(
+        &self,
+        distro: &str,
+        as_root: bool,
+        script: &str,
+        args: &[&str],
+        on_line: &(dyn Fn(&str) + Sync),
+    ) -> Result<String, String> {
         let mut all = vec!["--distribution", distro];
         if as_root {
             all.extend(["--user", "root"]);
         }
         all.extend(["--exec", "sh", "-s", "--"]);
         all.extend(args);
-        self.shell(&all, script, Duration::from_secs(30 * 60))
+
+        let output = Mutex::new(String::new());
+        let add = |line: String| {
+            on_line(&line);
+            let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
+            output.push_str(&line);
+            output.push('\n');
+        };
+        let too_long = AtomicBool::new(false);
+        let code = thread::scope(|scope| {
+            let (finished, wait) = channel::<()>();
+            scope.spawn(|| {
+                let wait = wait;
+                if wait.recv_timeout(LONG) == Err(RecvTimeoutError::Timeout) {
+                    too_long.store(true, Ordering::Relaxed);
+                }
+            });
+            let code = self.runner.stream(&all, &script.replace("\r\n", "\n"), &add, &too_long);
+            drop(finished);
+            code
+        });
+        if too_long.load(Ordering::Relaxed) {
+            return Err("wsl.exe did not respond in time.".into());
+        }
+        let stdout = output.into_inner().unwrap_or_else(PoisonError::into_inner);
+        check(Output { code: Some(code?), stdout, stderr: String::new() })
     }
 
     /// Runs a shell script as the user the distribution logs in as.
