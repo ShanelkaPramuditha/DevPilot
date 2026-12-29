@@ -154,8 +154,9 @@ fn chosen_things_are_removed_one_by_one() {
     });
     let names = ["old".to_string(), "used".to_string()];
     let removed = wsl.docker_remove("Ubuntu", Thing::Volume, &names, &Progress::default()).unwrap();
-    assert_eq!(removed.count, 1);
-    assert_eq!(removed.problems, ["used: Error response from daemon: volume is in use - [f482]"]);
+    assert_eq!(removed.gone, ["old"]);
+    let why = "Error response from daemon: volume is in use - [f482]";
+    assert_eq!(removed.problems, [("used".to_string(), why.to_string())]);
     assert!(calls.lock().unwrap().iter().any(|call| call.ends_with("sh -s -- volume old used")));
 
     assert!(wsl.docker_remove("Debian", Thing::Volume, &names, &Progress::default()).is_err());
@@ -190,12 +191,16 @@ if [ "$3" = used ]; then printf 'in use\nby web\n' >&2; exit 1; fi
     });
     let names = ["used".to_string(), "old".to_string()];
     let removed = wsl.docker_remove("Ubuntu", Thing::Volume, &names, &Progress::default()).unwrap();
-    assert_eq!((removed.count, removed.problems), (1, vec!["used: in use by web".to_string()]));
+    assert_eq!(
+        (removed.gone, removed.problems),
+        (vec!["old".to_string()], vec![("used".to_string(), "in use by web".to_string())])
+    );
     // An image goes with all its names, but keeps them while a container has it.
     let images = ["busy".to_string(), "two".to_string(), "nameless".to_string()];
     let removed = wsl.docker_remove("Ubuntu", Thing::Image, &images, &Progress::default()).unwrap();
-    assert_eq!(removed.count, 2);
-    assert_eq!(removed.problems, ["busy: A container uses it, or an image made from it."]);
+    assert_eq!(removed.gone, ["two", "nameless"]);
+    let why = "A container uses it, or an image made from it.";
+    assert_eq!(removed.problems, [("busy".to_string(), why.to_string())]);
     wsl.docker_remove("Ubuntu", Thing::BuildCache, &[], &Progress::default()).unwrap();
     let log = std::fs::read_to_string(folder.join("docker.log")).unwrap();
     assert_eq!(

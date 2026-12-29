@@ -1114,8 +1114,16 @@ fn a_stopped_distribution_is_only_asked_about_docker_after_a_click() {
 
 #[test]
 fn unused_volumes_are_only_removed_when_chosen() {
-    let (mut harness, calls) = sized_app(vec2(1100.0, 1400.0), |args, stdin| match args {
-        _ if stdin.contains("docker \"$kind\" rm") => ok("now olddata\nremoved olddata\n"),
+    let removed = AtomicBool::new(false);
+    let (mut harness, calls) = sized_app(vec2(1100.0, 1400.0), move |args, stdin| match args {
+        _ if stdin.contains("docker \"$kind\" rm") => {
+            removed.store(true, Ordering::Relaxed);
+            ok("now olddata\nremoved olddata\n")
+        }
+        _ if stdin.contains("docker system df") && removed.load(Ordering::Relaxed) => {
+            thread::sleep(Duration::from_secs(1));
+            ok(DOCKER_SIZES)
+        }
         _ => docker_answer(args, stdin),
     });
     wait_for(&mut harness, "Ubuntu, running");
@@ -1134,6 +1142,32 @@ fn unused_volumes_are_only_removed_when_chosen() {
         called(&calls, "--distribution Ubuntu --user root --exec sh -s -- volume olddata")
     });
     wait_for(&mut harness, "Removed 1 volume from Ubuntu.");
+    // The others stay in view while Docker measures again, which can take minutes.
+    assert!(harness.query_by_label("pgdata, 4.7 GB, web").is_some());
+    assert!(harness.query_by_label("olddata, 1.9 GB, No container").is_none());
+}
+
+#[test]
+fn long_names_leave_the_buttons_in_the_window() {
+    let name = "registry.example.com/".to_string() + &"a-long-name/".repeat(18);
+    let sizes = DOCKER_SIZES.replace("olddata", &name);
+    let (mut harness, _) = sized_app(vec2(760.0, 1600.0), move |args, stdin| match args {
+        _ if stdin.contains("docker system df") => ok(&sizes),
+        _ => docker_answer(args, stdin),
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "pgdata, 4.7 GB, web");
+    harness.get_by_label("Remove Unused Volumes...").click();
+    wait_for(&mut harness, "Remove unused volumes from Ubuntu");
+    harness.run_steps(5);
+    let row = harness.get_by_role_and_label(CheckBox, &name).rect();
+    // The table behind the dialog has it too.
+    let mut sizes = harness.query_all_by_label("1.9 GB").map(|size| size.rect());
+    let size = sizes.find(|size| row.y_range().contains(size.center().y)).unwrap();
+    assert!(row.right() <= size.left(), "{row} {size}");
+    let button = harness.get_by_label("Remove").rect();
+    assert!(button.right() < 760.0 && button.left() > 0.0, "{button}");
 }
 
 #[test]

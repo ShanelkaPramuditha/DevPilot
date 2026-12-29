@@ -528,21 +528,24 @@ impl App {
         let name = distro.clone();
         let task = move |wsl: &Wsl, progress: &Progress| wsl.docker_remove(&name, thing, &ids, progress);
         self.operate_showing(ctx, &busy, task, move |app, _, removed| {
-            // What is shown has things that are gone.
-            app.docker.sizes = None;
-            app.status = match removed.count {
+            // The new measurement can take long, so the rest stays in view until then.
+            if let Some(Ok(sizes)) = app.docker.sizes.as_mut().filter(|_| app.docker.distro.as_ref() == Some(&distro)) {
+                match thing {
+                    Thing::Image => sizes.images.retain(|image| !removed.gone.contains(&image.id)),
+                    Thing::Volume => sizes.volumes.retain(|volume| !removed.gone.contains(&volume.name)),
+                    _ => {}
+                }
+            }
+            app.status = match removed.gone.len() {
                 _ if thing == Thing::BuildCache => format!("Deleted the build cache in {distro}."),
                 0 => String::new(),
                 1 => format!("Removed 1 {} from {distro}.", plural(thing).trim_end_matches('s')),
                 count => format!("Removed {count} {} from {distro}.", plural(thing)),
             };
             if !removed.problems.is_empty() {
-                let problem = |problem: &String| {
-                    let named = items.iter().find_map(|item| {
-                        let why = problem.strip_prefix(item.id.as_str())?.strip_prefix(": ")?;
-                        Some(format!("{}: {why}", item.name))
-                    });
-                    named.unwrap_or_else(|| problem.clone())
+                let problem = |(id, why): &(String, String)| {
+                    let name = items.iter().find(|item| &item.id == id).map_or(id, |item| &item.name);
+                    format!("{name}: {why}")
                 };
                 let problems: Vec<String> = removed.problems.iter().map(problem).collect();
                 app.inform("Not everything could be removed", &problems.join("\n\n"));
@@ -586,6 +589,7 @@ impl RemoveDialog {
                         ui.add_space(12.0);
                         ui.weak(&item.detail);
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                             ui.checkbox(&mut item.chosen, &item.name).on_hover_text(&item.name);
                         });
                     });

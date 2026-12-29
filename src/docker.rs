@@ -154,9 +154,10 @@ pub enum Thing {
 
 #[derive(Default)]
 pub struct Removed {
-    pub count: usize,
-    /// The ID or name of each that is still there, and why.
-    pub problems: Vec<String>,
+    /// The ID or name of each that is gone.
+    pub gone: Vec<String>,
+    /// The same of each that is still there, and why.
+    pub problems: Vec<(String, String)>,
 }
 
 pub struct Sizes {
@@ -340,9 +341,9 @@ impl Wsl {
                 }
             };
             let output = self.long_script(distro, true, &script, &args, &on_line)?;
-            removed.count += output.lines().filter(|line| line.starts_with("removed ")).count();
+            removed.gone.extend(output.lines().filter_map(|line| line.strip_prefix("removed ")).map(String::from));
             let problems = output.lines().filter_map(|line| line.strip_prefix("failed ")?.split_once(' '));
-            removed.problems.extend(problems.map(|(id, why)| format!("{id}: {}", why.trim())));
+            removed.problems.extend(problems.map(|(id, why)| (id.to_string(), why.trim().to_string())));
         }
         Ok(removed)
     }
