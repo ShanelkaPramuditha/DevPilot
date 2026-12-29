@@ -20,6 +20,7 @@ mod ssh;
 mod storage;
 mod theme;
 mod tools;
+mod turn_off;
 mod update;
 mod usage;
 mod widgets;
@@ -246,6 +247,10 @@ pub struct App {
     dialog: Option<Dialog>,
     question: Option<Question>,
     error: Option<String>,
+    /// WSL is turned off soon, unless the user keeps it on.
+    turn_off: Option<turn_off::TurnOff>,
+    /// The user opened or started a distribution since DevPilot runs.
+    wsl_used: bool,
     /// News that is not an error: a title and a text.
     notice: Option<(String, String)>,
     /// What is running now; other actions wait until it is done.
@@ -308,6 +313,8 @@ impl App {
             question: None,
             error: None,
             notice: None,
+            turn_off: None,
+            wsl_used: false,
             busy: None,
             progress: Progress::default(),
             busy_since: Instant::now(),
@@ -365,6 +372,7 @@ impl App {
         self.show_toast(&ctx);
         self.show_dialog(&ctx);
         self.show_question(&ctx);
+        self.show_turn_off(&ctx);
         self.show_notice(&ctx);
         self.show_error(&ctx);
         self.show_palette(&ctx);

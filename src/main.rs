@@ -56,7 +56,7 @@ fn main() {
         "DevPilot",
         options,
         Box::new(move |creation| {
-            app.start(&creation.egui_ctx, start);
+            app.start(&creation.egui_ctx, start, by_windows);
             Ok(Box::new(Window(app)))
         }),
     );

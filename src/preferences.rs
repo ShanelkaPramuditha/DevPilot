@@ -30,6 +30,8 @@ pub struct Preferences {
     /// The user was told once that closing the window does not end DevPilot.
     pub tray_hint_shown: bool,
     pub startup_window: StartupWindow,
+    /// Turn WSL off when it runs shortly after Windows started.
+    pub turn_wsl_off: bool,
     /// The page to open on; none for the one used last.
     pub start_page: Option<String>,
     pub last_page: Option<String>,
@@ -64,6 +66,7 @@ impl Default for Preferences {
             minimize_to_tray: false,
             tray_hint_shown: false,
             startup_window: StartupWindow::Minimized,
+            turn_wsl_off: false,
             start_page: None,
             last_page: None,
             notify: true,
@@ -161,6 +164,7 @@ impl Preferences {
             // Files from before this was saved: with that option on, the user has seen it.
             tray_hint_shown: flag("trayHintShown", flag("closeToTray", default.tray_hint_shown)),
             startup_window: value_of(&STARTUP_WINDOWS, &saved["startupWindow"], default.startup_window),
+            turn_wsl_off: flag("turnWslOff", default.turn_wsl_off),
             start_page: text("startPage"),
             last_page: text("lastPage"),
             notify: flag("notify", default.notify),
@@ -195,6 +199,7 @@ impl Preferences {
             "minimizeToTray": self.minimize_to_tray,
             "trayHintShown": self.tray_hint_shown,
             "startupWindow": name_of(&STARTUP_WINDOWS, self.startup_window),
+            "turnWslOff": self.turn_wsl_off,
             "startPage": self.start_page,
             "lastPage": self.last_page,
             "notify": self.notify,

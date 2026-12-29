@@ -597,7 +597,7 @@ fn distributions_to_keep_running_are_kept_from_the_start() {
     let mut started = false;
     let mut harness = Harness::builder().build_ui(move |ui| {
         if !std::mem::replace(&mut started, true) {
-            app.start(ui.ctx(), StartupWindow::Open);
+            app.start(ui.ctx(), StartupWindow::Open, false);
         }
         app.show(ui);
     });
@@ -853,7 +853,7 @@ fn a_page_that_starts_a_distribution_waits_until_the_window_is_seen() {
     let mut started = false;
     let mut harness = Harness::builder().build_ui(move |ui| {
         if !std::mem::replace(&mut started, true) {
-            app.start(ui.ctx(), StartupWindow::Minimized);
+            app.start(ui.ctx(), StartupWindow::Minimized, false);
         }
         app.show(ui);
     });
@@ -955,4 +955,70 @@ fn a_running_task_shows_how_far_it_is() {
     go_on.store(true, Ordering::Relaxed);
     wait_for(&mut harness, "There is nothing worth cleaning up.");
     assert!(harness.query_by_label_contains("Looking at").is_none());
+}
+
+/// Ubuntu and Debian run after signing in, until they are stopped. Debian is kept running if `keep` says so.
+fn after_signing_in(name: &str, keep: bool, countdown: Duration) -> (Harness<'static>, Calls) {
+    let settings = std::env::temp_dir().join(format!("devpilot-off-{name}-{}.json", std::process::id()));
+    let keep_running = if keep { vec!["Debian".into()] } else { Vec::new() };
+    Preferences { keep_running, ..Default::default() }.save(Some(&settings)).unwrap();
+    let stopped = Mutex::new(Vec::new());
+    let (wsl, calls) = wsl(move |args, _| {
+        let mut stopped = stopped.lock().unwrap();
+        if let ["--terminate", name] = args {
+            stopped.push(name.to_string());
+        }
+        let state = |name: &str| if stopped.iter().any(|s| s == name) { "Stopped" } else { "Running" };
+        match args {
+            ["--list", ..] => {
+                let (ubuntu, debian) = (state("Ubuntu"), state("Debian"));
+                ok(&format!("  NAME STATE VERSION\n* Ubuntu {ubuntu} 2\n  Debian {debian} 2\n"))
+            }
+            _ => ok(""),
+        }
+    });
+    let mut app = App::new(wsl, Some(settings.clone()), None);
+    std::fs::remove_file(settings).unwrap();
+    let mut started = false;
+    let harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| {
+        if !std::mem::replace(&mut started, true) {
+            app.turn_wsl_off_after(ui.ctx(), Duration::from_millis(300), countdown);
+        }
+        app.show(ui);
+    });
+    (harness, calls)
+}
+
+#[test]
+fn wsl_is_turned_off_after_the_countdown() {
+    let (mut harness, calls) = after_signing_in("all", false, Duration::from_millis(500));
+    wait_for(&mut harness, "WSL was turned off.");
+    let calls = calls.lock().unwrap();
+    let changes: Vec<_> = calls.iter().filter(|c| c.starts_with("--terminate") || *c == "--shutdown").collect();
+    assert_eq!(changes, ["--terminate Ubuntu", "--terminate Debian", "--shutdown"]);
+}
+
+#[test]
+fn a_distribution_that_is_kept_running_stays_on() {
+    let (mut harness, calls) = after_signing_in("kept", true, Duration::from_secs(60));
+    wait_for(&mut harness, "Running since Windows started: Ubuntu");
+    harness.run_steps(5);
+    harness.get_by_label("Turn Off Now").click();
+    wait_for(&mut harness, "Stopped: Ubuntu. Another distribution still runs.");
+    assert!(!called(&calls, "--terminate Debian") && !called(&calls, "--shutdown"));
+}
+
+#[test]
+fn wsl_stays_on_when_the_user_wants_it() {
+    let (mut harness, calls) = after_signing_in("wanted", false, Duration::from_millis(1500));
+    wait_for(&mut harness, "Keep WSL On");
+    harness.run_steps(5);
+    harness.get_by_label("Keep WSL On").click();
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        thread::sleep(Duration::from_millis(20));
+        harness.step();
+    }
+    assert!(harness.query_by_label("Keep WSL On").is_none());
+    assert!(!called(&calls, "--terminate Ubuntu") && !called(&calls, "--shutdown"));
 }

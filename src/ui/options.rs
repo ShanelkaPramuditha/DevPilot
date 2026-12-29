@@ -73,6 +73,10 @@ impl App {
         let mut changed = false;
         ui.add_enabled_ui(with_windows, |ui| {
             changed = choose(ui, "When it starts with Windows", &mut self.settings.startup_window, &windows);
+            let text = "Turn WSL off if it is running after I sign in";
+            let hint = "Two minutes after you sign in. You get a minute to keep it on. Distributions you keep running \
+                        for remote access stay on.";
+            changed |= switch(ui, &mut self.settings.turn_wsl_off, text, hint);
         });
 
         let mut pages = vec![(None, "The page I used last")];
