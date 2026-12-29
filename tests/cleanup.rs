@@ -33,7 +33,9 @@ fn run(root: &Path, args: &[&str]) -> String {
 #[cfg(unix)]
 fn run_with(root: &Path, docker: &str, args: &[&str]) -> String {
     let system = root.display().to_string();
-    let script = linux::script().replace("/var/", &format!("{system}/var/"));
+    let script = linux::script()
+        .replace("/run/user/", &format!("{system}/run/user/"))
+        .replace("/var/", &format!("{system}/var/"));
     // Nothing of this PC is cleaned.
     for (program, script) in [("apt-get", ""), ("docker", docker)] {
         use std::os::unix::fs::PermissionsExt;
@@ -119,6 +121,44 @@ fn docker_desktop_is_not_part_of_a_distribution() {
         assert_eq!(run_with(&root, &docker, &["measure", "docker-images"]), expected, "{system}");
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+/// It listens in a folder of its user, whose own bin folder can have the program.
+#[cfg(unix)]
+#[test]
+fn docker_in_rootless_mode_is_found() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = temporary("rootless");
+    let folder = root.join("run/user/1000");
+    std::fs::create_dir_all(&folder).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(folder.join("docker.sock")).unwrap();
+    let address = format!("unix://{}/docker.sock", folder.display());
+    let docker = format!(
+        "[ \"$DOCKER_HOST\" = '{address}' ] || exit 1\n\
+         case $1 in info) echo Ubuntu ;; system) echo 'docker Images|2GB' ;; image) echo pruned >'{}/pruned' ;; esac",
+        root.display()
+    );
+    let programs = [
+        ("home/bin/docker", docker.clone()),
+        ("bin/getent", format!("[ \"$2\" = 1000 ] && echo 'dev:x:1000:1000::{}/home:/bin/sh'", root.display())),
+    ];
+    for (file, script) in programs {
+        let file = write(&root, file, 0);
+        std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(file, PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let measured = "now docker-images\ndocker Images|2GB\n";
+    assert_eq!(run_with(&root, &docker, &["measure", "docker-images"]), measured);
+    run_with(&root, &docker, &["clean", "docker-images"]);
+    assert!(root.join("pruned").exists());
+
+    // Only the bin folder of the user has it.
+    let system = root.display();
+    let script = devpilot::docker::FIND.replace("/run/user/", &format!("{system}/run/user/"));
+    let script = format!("PATH={system}/bin:/nowhere:$PATH\nrm {system}/bin/docker\n{script}\necho \"$PATH\"");
+    let output = process::run("sh".as_ref(), &["-s"], Some(&script), None).unwrap();
+    assert!(output.stdout.trim().ends_with(&format!(":{system}/home/bin")), "{}", output.stdout);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(unix)]

@@ -7,6 +7,7 @@ mod background;
 mod cleanup;
 mod console;
 mod copies;
+mod docker;
 mod explore;
 mod icons;
 mod installed;
@@ -54,12 +55,13 @@ enum Page {
     Tools,
     Ssh,
     Keys,
+    Docker,
     Settings,
 }
 
 impl Page {
     /// In the order of the sidebar.
-    const ALL: [Page; 9] = [
+    const ALL: [Page; 10] = [
         Page::Installed,
         Page::Available,
         Page::Usage,
@@ -68,6 +70,7 @@ impl Page {
         Page::Tools,
         Page::Ssh,
         Page::Keys,
+        Page::Docker,
         Page::Settings,
     ];
 
@@ -81,6 +84,7 @@ impl Page {
             Page::Tools => "Dev Tools",
             Page::Ssh => "SSH",
             Page::Keys => "SSH Keys",
+            Page::Docker => "Docker",
             Page::Settings => "Settings",
         }
     }
@@ -95,6 +99,7 @@ impl Page {
             Page::Tools => "Install, update and remove developer tools on Windows or inside a distribution.",
             Page::Ssh => "Servers you connect to by name, from your SSH config file.",
             Page::Keys => "They let you sign in to servers and GitHub without a password.",
+            Page::Docker => "Containers, logs, images and volumes of Docker in a distribution.",
             Page::Settings => "How DevPilot starts, looks, tells you about things and updates.",
         }
     }
@@ -119,6 +124,7 @@ impl Page {
             Page::Tools => icons::WRENCH,
             Page::Ssh => icons::WINDOW,
             Page::Keys => icons::KEY,
+            Page::Docker => icons::CONTAINER,
             Page::Settings => icons::GEAR,
         }
     }
@@ -134,6 +140,7 @@ impl Page {
             Page::Tools => Key::Num6,
             Page::Ssh => Key::Num7,
             Page::Keys => Key::Num8,
+            Page::Docker => Key::Num9,
             Page::Settings => Key::Comma,
         }
     }
@@ -183,6 +190,7 @@ enum Dialog {
     Import(copies::ImportForm),
     Mounts(mounts::MountsDialog),
     CleanUp(cleanup::CleanUpDialog),
+    Logs(docker::LogsDialog),
     Settings(Box<settings::SettingsDialog>),
     SshHost(Box<ssh::HostForm>),
     NewKey(Box<keys::KeyForm>),
@@ -223,6 +231,7 @@ pub struct App {
     tools: tools::ToolsPage,
     ssh: ssh::SshPage,
     keys: keys::KeysPage,
+    docker: docker::DockerPage,
 
     tray: Option<Tray>,
     /// The window is only an icon in the notification area.
@@ -297,6 +306,7 @@ impl App {
             tools: Default::default(),
             ssh: Default::default(),
             keys: Default::default(),
+            docker: Default::default(),
             tray: None,
             hidden: false,
             minimized: false,
@@ -357,6 +367,7 @@ impl App {
         self.update(&ctx);
         self.shortcuts(&ctx);
         self.measure_when_due(&ctx);
+        self.read_docker_when_due(&ctx);
 
         let colors = theme::palette(ui);
         let narrow = self.settings.narrow_sidebar || ui.available_width() < NARROW_WINDOW;
@@ -562,6 +573,7 @@ impl App {
             Page::Tools => self.load_tools(ctx),
             Page::Ssh => self.load_ssh(),
             Page::Keys => self.load_keys(ctx),
+            Page::Docker => self.docker.read_soon(),
             Page::Settings => {}
         }
     }
@@ -605,6 +617,7 @@ impl App {
             Page::Tools => {}
             Page::Ssh => self.load_ssh(),
             Page::Keys => self.load_keys(ctx),
+            Page::Docker => self.docker.read_soon(),
             Page::Settings => {}
         }
     }
@@ -832,6 +845,7 @@ impl App {
             Page::Tools => self.tools_page(ui),
             Page::Ssh => self.ssh_page(ui),
             Page::Keys => self.keys_page(ui),
+            Page::Docker => self.docker_page(ui),
             Page::Settings => self.settings_page(ui),
         }
     }
@@ -845,6 +859,7 @@ impl App {
             Dialog::Import(form) => form.show(self, ctx),
             Dialog::Mounts(dialog) => dialog.show(self, ctx),
             Dialog::CleanUp(dialog) => dialog.show(self, ctx),
+            Dialog::Logs(dialog) => dialog.show(self, ctx),
             Dialog::Settings(dialog) => dialog.show(self, ctx),
             Dialog::SshHost(form) => form.show(self, ctx),
             Dialog::NewKey(form) => form.show(self, ctx),

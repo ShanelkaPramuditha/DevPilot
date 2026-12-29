@@ -1056,3 +1056,136 @@ fn the_buttons_of_a_distribution_say_what_they_do_when_the_mouse_is_over_them() 
         wait(&mut harness, name, |harness| harness.query_all_by_label(name).count() == 2);
     }
 }
+
+const DOCKER: &str = r#"--- info ---
+29.10.2|4|16868573184|Ubuntu 24.04.5 LTS
+--- containers ---
+{"Command":"\"nginx\"","ID":"f482b7ac","Image":"nginx:1.29","Mounts":"pgdata","Names":"web","Networks":"bridge","Ports":"0.0.0.0:8080->80/tcp","Status":"Up 5 minutes"}
+{"Command":"\"job\"","ID":"3f6781ef","Image":"demo/app:1.0","Mounts":"","Names":"job","Networks":"none","Ports":"","Status":"Exited (3) 2 hours ago"}
+--- stats ---
+{"BlockIO":"0B / 0B","CPUPerc":"40.00%","ID":"f482b7ac","MemUsage":"120MiB / 15.71GiB","NetIO":"1.2kB / 3MB","PIDs":"7"}
+--- networks ---
+{"Driver":"bridge","ID":"05b2","Name":"bridge","Scope":"local"}
+"#;
+const DOCKER_SIZES: &str = r#"{"Active":"1","Reclaimable":"0B (0%)","Size":"5GB","TotalCount":"2","Type":"Local Volumes"}
+{"Images":[{"Containers":"1","CreatedSince":"2 weeks ago","Repository":"nginx","Size":"190MB","Tag":"1.29"}],"Volumes":[{"Driver":"local","Links":"1","Name":"pgdata","Size":"5GB"}]}
+"#;
+
+fn docker_answer(args: &[&str], stdin: &str) -> devpilot::wsl::Output {
+    match args {
+        ["--list", ..] => ok(LIST),
+        _ if stdin.contains("docker logs") => ok(&format!("ready\nid {}\n", args[args.len() - 1])),
+        _ if stdin.contains("docker system df") => ok(DOCKER_SIZES),
+        _ if stdin.contains("docker stats") => ok(DOCKER),
+        _ => ok(""),
+    }
+}
+
+#[test]
+fn containers_volumes_and_logs_of_docker_are_shown() {
+    let (mut harness, _) = app(docker_answer);
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "web, Up 5 minutes");
+    wait_for(&mut harness, "job, Exited (3) 2 hours ago");
+    wait_for(&mut harness, "pgdata, 4.7 GB, web");
+
+    harness.get_by_role_and_label(Button, "Logs of web").click();
+    wait_for(&mut harness, "id f482b7ac");
+    harness.run_steps(5);
+    harness.get_by_label("Close").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("id f482b7ac").is_none());
+}
+
+#[test]
+fn a_stopped_distribution_is_only_asked_about_docker_after_a_click() {
+    let (mut harness, calls) = app(|args, stdin| match args {
+        ["--list", ..] => ok("  NAME STATE VERSION\n* Debian Stopped 2\n"),
+        _ => docker_answer(args, stdin),
+    });
+    wait_for(&mut harness, "Debian, stopped");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "Debian is stopped");
+    assert!(!calls.lock().unwrap().iter().any(|call| call.contains("--distribution")));
+    harness.get_by_label("Start Debian").click();
+    wait(&mut harness, "the start", |_| called(&calls, "--distribution Debian --exec sleep infinity"));
+}
+
+#[test]
+fn docker_desktop_is_not_offered_for_cleaning_up() {
+    for (system, offered) in [("Ubuntu 24.04.5 LTS", true), ("Docker Desktop", false)] {
+        let (mut harness, _) = app(move |args, stdin| match stdin.contains("docker stats") {
+            true => ok(&DOCKER.replace("Ubuntu 24.04.5 LTS", system)),
+            false => docker_answer(args, stdin),
+        });
+        wait_for(&mut harness, "Ubuntu, running");
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+        wait_for(&mut harness, "pgdata, 4.7 GB, web");
+        assert_eq!(harness.query_by_label("Clean Up...").is_some(), offered, "{system}");
+    }
+}
+
+#[test]
+fn the_docker_page_keeps_its_distribution_while_wsl_does_not_answer() {
+    let broken = Arc::new(AtomicBool::new(false));
+    let breaks = broken.clone();
+    let (wsl, calls) = wsl_with_distros(move |args, stdin| match args {
+        ["--list", ..] if breaks.load(Ordering::Relaxed) => failed("The service does not answer."),
+        ["--list", ..] => ok("  NAME STATE VERSION\n* Ubuntu Running 2\n  Debian Running 2\n"),
+        _ => docker_answer(args, stdin),
+    });
+    let mut app = App::new(wsl, None, None);
+    let mut harness = Harness::builder().with_size(vec2(1100.0, 760.0)).build_ui(move |ui| app.show(ui));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    harness.step();
+    assert!(harness.query_by_label("Install a distribution first").is_none());
+    wait_for(&mut harness, "web, Up 5 minutes");
+    harness.get_by_label("Distribution").click();
+    harness.run_steps(5);
+    harness.get_by_label("Debian").click();
+    wait(&mut harness, "Debian", |_| calls.lock().unwrap().iter().any(|call| call.contains("--distribution Debian")));
+
+    broken.store(true, Ordering::Relaxed);
+    harness.key_press(Key::F5);
+    wait_for(&mut harness, "WSL does not answer");
+    broken.store(false, Ordering::Relaxed);
+    calls.lock().unwrap().clear();
+    harness.key_press(Key::F5);
+    wait_for(&mut harness, "web, Up 5 minutes");
+    wait(&mut harness, "the next read", |_| calls.lock().unwrap().iter().any(|call| call.contains("--distribution")));
+    assert!(!calls.lock().unwrap().iter().any(|call| call.contains("--distribution Ubuntu")));
+}
+
+#[test]
+fn docker_is_not_asked_while_a_distribution_is_being_stopped() {
+    let release = Arc::new(AtomicBool::new(false));
+    let released = release.clone();
+    let (mut harness, calls) = app(move |args, stdin| {
+        while args[0] == "--terminate" && !released.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        docker_answer(args, stdin)
+    });
+    wait_for(&mut harness, "Ubuntu, running");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    wait_for(&mut harness, "pgdata, 4.7 GB, web");
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run_steps(3);
+    harness.get_by_role(TextInput).type_text("stopubuntu");
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    wait(&mut harness, "the stop", |_| called(&calls, "--terminate Ubuntu"));
+    calls.lock().unwrap().clear();
+    harness.key_press(Key::F5);
+    for _ in 0..10 {
+        thread::sleep(Duration::from_millis(10));
+        harness.step();
+    }
+    let during = calls.lock().unwrap().iter().any(|call| call.contains("--distribution"));
+    release.store(true, Ordering::Relaxed);
+    assert!(!during);
+    // It goes on when that is done.
+    wait(&mut harness, "the next read", |_| calls.lock().unwrap().iter().any(|call| call.contains("--distribution")));
+}

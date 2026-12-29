@@ -9,6 +9,7 @@ DevPilot is a small, fast Windows desktop app (written in Rust) for developers w
   shrink disk files that only grow, and clean up caches in Linux and Windows.
 - **Dev tools:** install and update Git, Docker, Node.js, Python, .NET, Go, Rust, Java and more, on Windows
   (winget) or inside a distribution (apt, dnf, pacman, zypper).
+- **Docker:** see containers with their live figures and logs, and what images, volumes and the build cache take.
 - **SSH:** manage hosts in your SSH config, connect and test connections; generate and manage SSH keys and ssh-agent.
 - **Remote access:** reach a distribution from other computers over SSH: on the same network (Windows port
   forward and firewall rules) or from anywhere with Tailscale, without opening ports on your router;
@@ -43,6 +44,7 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 | **Remote Access** | Follow three steps: an SSH server, access from your network, Tailscale |
 | **Dev Tools** | Choose Windows or a distribution at the top, then install, update or remove tools |
 | **SSH**, **SSH Keys** | Manage the hosts in your SSH config, your key pairs and ssh-agent |
+| **Docker** | See the containers of a distribution with their live CPU, memory, network and ports, read their logs, and see what images and volumes take |
 | **Settings** | Choose how DevPilot starts, minimizes, closes, looks and updates |
 
 ### Keyboard shortcuts
@@ -52,7 +54,7 @@ Download DevPilot from the [latest release](https://github.com/ShanelkaPramudith
 | Ctrl+K or Ctrl+Shift+P | Command palette: find any page, action, distribution or SSH host |
 | Ctrl+, | Settings |
 | F5 | Refresh |
-| Ctrl+1 to Ctrl+8 | The pages, in the order of the sidebar |
+| Ctrl+1 to Ctrl+9 | The pages, in the order of the sidebar |
 | Ctrl+F | Search available distributions |
 | Enter | Open a terminal in the selected distribution (Installed page) |
 
@@ -128,6 +130,7 @@ src/
   wsl/                       Everything that talks to wsl.exe: distributions, settings, mounts, usage, storage, findings, the catalog
   cleanup/                   Caches and old files that can be deleted, in a distribution and in Windows
   explore/                   What fills a drive, a folder or a distribution
+  docker.rs                  What Docker does in a distribution: containers, logs and sizes
   tools/                     Developer tools: the list, winget, and package managers in Linux
   ssh/                       The SSH config and keys
   remote/                    Remote access: the SSH server and Tailscale in Linux, the network of Windows

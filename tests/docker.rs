@@ -1,0 +1,116 @@
+//! What docker prints inside a distribution. The texts are from Docker 29.
+
+mod support;
+
+use devpilot::docker::{Docker, State};
+use devpilot::wsl::Wsl;
+use support::{failed, ok, wsl};
+
+const LIST: &str = "  NAME STATE VERSION\n* Ubuntu Running 2\n  Debian Stopped 2\n";
+
+const READY: &str = r#"--- info ---
+29.10.2|4|16868573184|Ubuntu 24.04.5 LTS
+--- containers ---
+{"Command":"\"/bin/sh once\"","CreatedAt":"2026-12-29 09:56:35 +0000 UTC","HealthStatus":"none","ID":"3f6781ef","Image":"demo/app:1.0","Labels":"","LocalVolumes":"0","Mounts":"","Names":"job","Networks":"none","Platform":null,"Ports":"","RunningFor":"6 seconds ago","State":"exited","Status":"Exited (3) 2 seconds ago"}
+{"Command":"\"/bin/sh\"","CreatedAt":"2026-12-29 09:56:35 +0000 UTC","HealthStatus":"none","ID":"f482b7ac","Image":"demo/app:1.0","Labels":"","LocalVolumes":"1","Mounts":"/home/dev/img,pgdata","Names":"web","Networks":"none","Platform":null,"Ports":"0.0.0.0:8080->80/tcp","RunningFor":"6 seconds ago","State":"running","Status":"Up 5 seconds"}
+--- stats ---
+{"BlockIO":"1.2MB / 0B","CPUPerc":"150.01%","Container":"f482b7ac","ID":"f482b7ac","MemPerc":"0.00%","MemUsage":"628KiB / 15.71GiB","Name":"web","NetIO":"1.2kB / 3MB","PIDs":"7"}
+--- networks ---
+{"CreatedAt":"2026-12-29 09:56:18.127204909 +0000 UTC","Driver":"host","ID":"05b2","IPv4":"true","IPv6":"false","Internal":"false","Labels":"","Name":"host","Scope":"local"}
+"#;
+
+const SIZES: &str = r#"{"Active":"1","Reclaimable":"1.5GB (40%)","Size":"3.786GB","TotalCount":"2","Type":"Images"}
+{"Active":"1","Reclaimable":"0B","Size":"0B","TotalCount":"2","Type":"Containers"}
+{"Active":"1","Reclaimable":"0B (0%)","Size":"5MB","TotalCount":"2","Type":"Local Volumes"}
+{"Active":"0","Reclaimable":"12.5kB","Size":"12.5kB","TotalCount":"3","Type":"Build Cache"}
+{"Images":[{"Containers":"0","CreatedSince":"2 weeks ago","ID":"sha256:11","Repository":"<none>","SharedSize":"0B","Size":"3.79MB","Tag":"<none>","UniqueSize":"3.786MB"},{"Containers":"2","CreatedSince":"7 seconds ago","ID":"sha256:85","Repository":"demo/app","SharedSize":"0B","Size":"1.2GB","Tag":"1.0","UniqueSize":"1.2GB"}],"Containers":[],"Volumes":[{"Driver":"local","Links":"0","Name":"old","Scope":"local","Size":"0B"},{"Driver":"nfs","Links":"0","Name":"remote","Scope":"local","Size":"N/A"},{"Driver":"local","Links":"1","Name":"pgdata","Scope":"local","Size":"5MB"}],"BuildCache":[]}
+"#;
+
+/// WSL with a distribution in which every script answers with the same text.
+fn docker(answer: &'static str) -> Wsl {
+    wsl(move |args, _| if args[0] == "--list" { ok(LIST) } else { ok(answer) }).0
+}
+
+fn ready(answer: &'static str) -> Docker {
+    match docker(answer).docker("Ubuntu").unwrap() {
+        State::Ready(docker) => docker,
+        _ => panic!("Docker runs"),
+    }
+}
+
+#[test]
+fn containers_have_their_live_figures() {
+    let docker = ready(READY);
+    assert_eq!((docker.version.as_str(), docker.cpus, docker.memory), ("29.10.2", 4, 16_868_573_184));
+    assert_eq!(docker.networks[0].name, "host");
+
+    // Those that run come first.
+    let [web, job] = &docker.containers[..] else { panic!("two containers") };
+    assert_eq!((web.name.as_str(), web.running, web.status.as_str()), ("web", true, "Up 5 seconds"));
+    assert_eq!((web.ports.as_str(), web.command.as_str()), ("0.0.0.0:8080->80/tcp", "/bin/sh"));
+    let stats = web.stats.as_ref().unwrap();
+    assert_eq!((stats.cpu_percent, stats.memory, stats.processes), (150.01, 628 * 1024, 7));
+    assert_eq!((stats.network.as_str(), stats.disk.as_str()), ("1.2kB / 3MB", "1.2MB / 0B"));
+
+    assert_eq!((job.name.as_str(), job.running, job.status.as_str()), ("job", false, "Exited (3) 2 seconds ago"));
+    assert!(job.stats.is_none());
+
+    // 150% of one core is a part of all four.
+    assert_eq!(docker.cpu_percent(), 150.01 / 4.0);
+    assert_eq!(docker.memory_used(), 628 * 1024);
+    assert_eq!(docker.users_of("pgdata"), ["web"]);
+}
+
+#[test]
+fn sizes_are_read_with_the_largest_first() {
+    let sizes = docker(SIZES).docker_sizes("Ubuntu").unwrap();
+    let images = &sizes.kinds[0];
+    assert_eq!((images.name.as_str(), images.count, images.active), ("Images", 2, 1));
+    assert_eq!((images.size, images.reclaimable), (3_786_000_000, 1_500_000_000));
+    assert_eq!(sizes.kinds[2].name, "Volumes");
+    assert_eq!(sizes.kinds[3].size, 12_500);
+    assert_eq!(sizes.total(), 3_786_000_000 + 5_000_000 + 12_500);
+
+    let images: Vec<_> = sizes.images.iter().map(|i| (i.name.as_str(), i.size, i.containers)).collect();
+    assert_eq!(images, [("demo/app:1.0", Some(1_200_000_000), 2), ("(no name)", Some(3_790_000), 0)]);
+    let volumes: Vec<_> = sizes.volumes.iter().map(|v| (v.name.as_str(), v.size)).collect();
+    assert_eq!(volumes, [("pgdata", Some(5_000_000)), ("old", Some(0)), ("remote", None)]);
+}
+
+#[test]
+fn it_says_why_there_is_nothing_to_show() {
+    assert!(matches!(docker("--- missing ---\n").docker("Ubuntu"), Ok(State::Missing)));
+    // Only as a line of its own.
+    let text = "--- info ---\n29|4|1|x\n--- containers ---\n{\"Command\":\"echo --- missing ---\",\"Names\":\"a\"}\n";
+    assert!(matches!(docker(text).docker("Ubuntu"), Ok(State::Ready(_))));
+    let down = "--- down ---\nCannot connect to the Docker daemon at unix:///var/run/docker.sock.\n";
+    let Ok(State::Down(why)) = docker(down).docker("Ubuntu") else { panic!("it is down") };
+    assert_eq!(why, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.");
+}
+
+#[test]
+fn a_stopped_distribution_is_not_started() {
+    let (wsl, calls) = wsl(|_, _| ok(LIST));
+    assert!(matches!(wsl.docker("Debian"), Ok(State::Stopped)));
+    assert_eq!(wsl.docker_sizes("Debian").err().unwrap(), "Debian is stopped.");
+    assert_eq!(wsl.docker_logs("Debian", "f482b7ac").unwrap_err(), "Debian is stopped.");
+    assert!(calls.lock().unwrap().iter().all(|call| call.starts_with("--list")));
+}
+
+#[test]
+fn logs_are_plain_lines() {
+    let log = "warn 4\n\u{1b}[32mline\u{1b}[0m 5\r\n\u{1b}]0;title\u{7}10%\r100%\n\n";
+    assert_eq!(docker(log).docker_logs("Ubuntu", "f482b7ac").unwrap(), ["warn 4", "line 5", "100%", ""]);
+
+    let gone =
+        wsl(
+            |args, _| {
+                if args[0] == "--list" {
+                    ok(LIST)
+                } else {
+                    failed("Error response from daemon: No such container: nope")
+                }
+            },
+        );
+    assert!(gone.0.docker_logs("Ubuntu", "nope").unwrap_err().contains("No such container"));
+}

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use eframe::egui::{self, Align, FontId, Label, Layout, RichText, ScrollArea, Ui};
+use eframe::egui::{self, Align, Label, Layout, RichText, Ui};
 
 use super::{App, Message, widgets};
 use crate::platform::NOT_ALLOWED;
@@ -76,21 +76,9 @@ impl Console {
                 });
             });
 
-            let font = FontId::monospace(12.0);
-            let height = ui.fonts_mut(|fonts| fonts.row_height(&font));
             widgets::card(ui, |ui| {
                 let lines = self.job.lines.lock().unwrap_or_else(PoisonError::into_inner);
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ScrollArea::both().stick_to_bottom(true).auto_shrink(false).show_rows(
-                    ui,
-                    height,
-                    lines.len(),
-                    |ui, rows| {
-                        for line in lines.range(rows) {
-                            ui.add(Label::new(RichText::new(line).font(font.clone())).extend());
-                        }
-                    },
-                );
+                widgets::output(ui, lines.len(), |index| &lines[index]);
             });
         });
     }

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::{Cleaned, DOWNLOADS, Found, Kind, WORTH_SHOWING};
 use crate::core::progress::{Progress, part};
+use crate::docker::FIND;
 use crate::wsl::Wsl;
 
 static SYSTEM: &[Kind] = &[
@@ -186,7 +187,7 @@ const REPORTS: [&str; 7] = ["now ", "found ", "folder ", "item ", "docker ", "im
 
 /// The script reads nothing from the pipe it comes from.
 pub fn script() -> String {
-    format!("{{\n{SCRIPT}\n}} </dev/null\n")
+    format!("{{\n{FIND}{SCRIPT}\n}} </dev/null\n")
 }
 
 /// Everything the script can look at, for root and for the user.
